@@ -1,5 +1,5 @@
 // Service worker: guarda la app en el teléfono para que abra sin señal.
-const VERSION = 'cos-v1';
+const VERSION = 'cos-v2';
 const ARCHIVOS = ['./', 'index.html', 'styles.css', 'config.js', 'excel.js', 'core.js', 'graph.js', 'app.js',
   'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
   'vendor/msal-browser.min.js', 'vendor/exceljs.min.js', 'vendor/jszip.min.js'];
@@ -14,13 +14,18 @@ self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET' || u.origin !== location.origin) return; // Microsoft/Graph: directo a la red
   // Navegación (incluye la vuelta del login con ?code=...): red primero, si no hay señal la copia guardada
   if (e.request.mode === 'navigate') {
-    e.respondWith(fetch(e.request).then(r => { const cp = r.clone(); caches.open(VERSION).then(c => c.put('index.html', cp)); return r; })
-      .catch(() => caches.match('index.html')));
+    const red = fetch(e.request).then(r => { const cp = r.clone(); caches.open(VERSION).then(c => c.put('index.html', cp)); return r; });
+    const tarde = new Promise(res => setTimeout(res, 3000)).then(() => caches.match('index.html'));
+    e.respondWith(Promise.race([red.catch(() => caches.match('index.html')), tarde.then(h => h || red)]).then(r => r || red));
     return;
   }
-  // Resto: copia guardada y actualización en segundo plano
-  e.respondWith(caches.match(e.request, { ignoreSearch: true }).then(hit => {
-    const red = fetch(e.request).then(r => { if (r.ok) { const cp = r.clone(); caches.open(VERSION).then(c => c.put(e.request, cp)); } return r; }).catch(() => hit);
-    return hit || red;
-  }));
+  // Resto: primero la red (así los cambios, como config.js, se ven enseguida);
+  // si no hay señal o tarda más de 3 s, la copia guardada.
+  e.respondWith(redPrimero(e.request));
 });
+function redPrimero(req) {
+  const red = fetch(req).then(r => { if (r.ok) { const cp = r.clone(); caches.open(VERSION).then(c => c.put(req, cp)); } return r; });
+  const tarde = new Promise(res => setTimeout(res, 3000)).then(() => caches.match(req, { ignoreSearch: true }));
+  return Promise.race([red.catch(() => caches.match(req, { ignoreSearch: true })), tarde.then(h => h || red)])
+    .then(r => r || red);
+}
