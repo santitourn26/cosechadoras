@@ -1,7 +1,8 @@
 // Service worker: guarda la app en el teléfono para que abra sin señal.
-const VERSION = 'cos-v2';
+const VERSION = 'cos-v3';
 const ARCHIVOS = ['./', 'index.html', 'styles.css', 'config.js', 'excel.js', 'core.js', 'graph.js', 'app.js',
-  'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
+  'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'icons/logo-blanco.png', 'icons/ondas.jpg',
+  'fonts/lato-latin-400-normal.woff2', 'fonts/lato-latin-700-normal.woff2', 'fonts/lato-latin-900-normal.woff2',
   'vendor/msal-browser.min.js', 'vendor/exceljs.min.js', 'vendor/jszip.min.js'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(ARCHIVOS)).then(() => self.skipWaiting()));

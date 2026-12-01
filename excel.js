@@ -82,7 +82,7 @@
     const cols = [
       ['F', 'Medición'], ['G', 'Vel.avance'], ['H', 'RPM Rotor '], ['I', 'Cóncavo'], ['J', 'RPM viento'],
       ['K', 'Zaranda sup'], ['L', 'Zaranda inf'], ['M', 'Perd.Cabezal'], ['N', 'Pérd. Cola'],
-      ['O', 'Observaciones'], ['Q', 'Cuerpos ext. (%)'], ['R', 'Precosecha (kg/ha)'],
+      ['O', 'Observaciones'], ['P', 'Configuración'], ['Q', 'Cuerpos ext. (%)'], ['R', 'Precosecha (kg/ha)'],
     ];
     cols.forEach(([c, h]) => {
       const cell = ws.getCell(c + '1');
@@ -90,7 +90,7 @@
       cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
       cell.fill = hdrFill;
     });
-    const claves = { G: 'vel', H: 'rotor', I: 'concavo', J: 'viento', K: 'zar_sup', L: 'zar_inf', M: 'cabezal', N: 'cola', Q: 'ce', R: 'precosecha' };
+    const claves = { G: 'vel', H: 'rotor', I: 'concavo', J: 'viento', K: 'zar_sup', L: 'zar_inf', P: 'conf_concavos', M: 'cabezal', N: 'cola', Q: 'ce', R: 'precosecha' };
     (t.mediciones || []).forEach((m, i) => {
       const r = i + 2;
       ws.getCell('F' + r).value = i + 1;
@@ -102,8 +102,23 @@
     });
     ws.getColumn('A').width = 16; ws.getColumn('B').width = 28;
     'FGHIJKLMN'.split('').forEach(c => (ws.getColumn(c).width = 12));
-    ws.getColumn('O').width = 40; ws.getColumn('Q').width = 15; ws.getColumn('R').width = 18;
+    ws.getColumn('O').width = 40; ws.getColumn('P').width = 34; ws.getColumn('Q').width = 15; ws.getColumn('R').width = 18;
     return wb.xlsx.writeBuffer();
+  }
+
+  // "Medición 1 y 2: … / Medición 3: …" agrupando mediciones seguidas con la misma configuración
+  function textoConcavos(meds) {
+    const g = [];
+    meds.forEach((m, i) => {
+      const c = (m.conf_concavos || '').trim();
+      if (!c) return;
+      const u = g[g.length - 1];
+      if (u && u.c === c && u.ns[u.ns.length - 1] === i) u.ns.push(i + 1); else g.push({ c, ns: [i + 1] });
+    });
+    if (!g.length) return null;
+    if (g.length === 1) return 'La cosechadora presentaba ' + g[0].c.replace(/^./, x => x.toLowerCase()) + '.';
+    const lista = ns => ns.length === 1 ? 'Medición ' + ns[0] : 'Mediciones ' + ns.slice(0, -1).join(', ') + ' y ' + ns[ns.length - 1];
+    return g.map(x => `${lista(x.ns)}: ${x.c}`).join('\n');
   }
 
   async function datosInforme(t) {
@@ -131,7 +146,7 @@
       precosecha: val(t.precosecha_gral),
       precio: val(t.precio),
       precio_texto: t.precio_texto,
-      concavos: t.concavos,
+      concavos: t.concavos || textoConcavos(t.mediciones || []),
       observaciones: t.observaciones,
       consideraciones: t.consideraciones,
     };

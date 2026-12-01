@@ -9,7 +9,7 @@
 
   const CULTIVOS = ['Soja', 'Maíz', 'Girasol', 'Trigo', 'Cebada', 'Sorgo', 'Colza', 'Arveja', 'Maní', 'Avena', 'Camelina'];
   const MARCAS = ['John Deere', 'Case', 'New Holland', 'Claas', 'Massey Ferguson', 'Challenger', 'Fendt', 'Deutz', 'Vassalli', 'Don Roque', 'Metalfor', 'Bernardin', 'Gleaner', 'AGCO', 'Ideal'];
-  const REG = [['vel', 'Vel. avance (km/h)'], ['rotor', 'RPM rotor'], ['concavo', 'Cóncavo'], ['viento', 'RPM viento'], ['zar_sup', 'Zaranda sup'], ['zar_inf', 'Zaranda inf']];
+  const REG = [['vel', 'Vel. avance (km/h)'], ['rotor', 'RPM rotor'], ['concavo', 'Cóncavo (apertura)'], ['viento', 'RPM viento'], ['zar_sup', 'Zaranda sup'], ['zar_inf', 'Zaranda inf']];
   const PERD = [['cabezal', 'Pérd. cabezal (kg/ha)'], ['cola', 'Pérd. cola (kg/ha)'], ['precosecha', 'Precosecha (kg/ha)']];
 
   let actual = null;   // trabajo abierto
@@ -61,7 +61,8 @@
           <span class="estado ${est[0]}">${est[1]}</span></div>`;
       }).join('')}
       <button class="btn fab" id="btnNuevo">+ Nuevo trabajo</button>
-      <p class="muted" style="text-align:center">Los datos quedan guardados en este teléfono hasta que se envían.</p>`;
+      <p class="muted" style="text-align:center">Los datos quedan guardados en este teléfono hasta que se envían.</p>
+      <p class="pie-marca">MECATECH · SABER MULTIPLICA</p>`;
     V.querySelectorAll('.trabajo').forEach(el => (el.onclick = () => abrir(el.dataset.uid)));
     $('#btnNuevo').onclick = nuevo;
     const bl = $('#btnLogin'); if (bl) bl.onclick = () => MecaGraph.login();
@@ -79,8 +80,8 @@
     abrir(t.uid);
   }
   const nuevaMed = prev => {
-    const m = { vel: '', rotor: '', concavo: '', viento: '', zar_sup: '', zar_inf: '', cabezal: '', cola: '', ce: '', precosecha: '', obs: '' };
-    if (prev) REG.forEach(([k]) => (m[k] = prev[k]));
+    const m = { conf_concavos: '', vel: '', rotor: '', concavo: '', viento: '', zar_sup: '', zar_inf: '', cabezal: '', cola: '', ce: '', precosecha: '', obs: '' };
+    if (prev) { REG.forEach(([k]) => (m[k] = prev[k])); m.conf_concavos = prev.conf_concavos || ''; }
     return m;
   };
 
@@ -144,11 +145,14 @@
         ${campo('cabezal_coment', 'Comentarios del cabezal', { tipo: 'area', ph: 'Ej.: Buen estado general' })}
       </div>
       <div class="card"><h2>Configuración de la máquina</h2>
-        ${campo('concavos', 'Cóncavos y configuración', { tipo: 'area', ph: 'Ej.: La cosechadora presentaba 1 cóncavo de trilla de soja y 2 de barrotes redondos…' })}
+        ${campo('concavos', 'Descripción para el informe', { tipo: 'area', ph: 'Ej.: La cosechadora presentaba 1 cóncavo de trilla de soja y 2 de barrotes redondos…', ayuda: 'Si lo dejás vacío, se arma solo con la configuración de cóncavos de cada medición.' })}
       </div>`;
     if (tab === 'mediciones') {
       const gir = actual.cultivo === 'Girasol';
-      h += `<p class="muted">Cada medición arranca con las regulaciones de la anterior: cambiá sólo lo que ajustaste.</p>`;
+      h += `<div class="card"><h2>Pérdidas de precosecha</h2>
+        ${campo('precosecha_gral', 'Precosecha del lote (kg/ha)', { ph: 'Número o "Despreciables"', ayuda: 'Vale para todas las mediciones. Si cambia en alguna, cargala en esa medición.' })}
+      </div>
+      <p class="muted">Cada medición arranca con las regulaciones y los cóncavos de la anterior: cambiá sólo lo que ajustaste.</p>`;
       actual.mediciones.forEach((m, i) => {
         h += `<div class="card med ${m.excluir ? 'excl' : ''}" data-i="${i}">
           <div class="cab"><h3>Medición ${i + 1}</h3>
@@ -157,10 +161,11 @@
               <button class="btn peligro chico" data-borrar="${i}" aria-label="Borrar">✕</button></div></div>
           <div class="sub">Regulaciones</div>
           <div class="grid3">${REG.map(([k, n]) => `<label class="f"><span>${n}</span><input data-m="${k}" value="${esc(m[k])}" inputmode="decimal"></label>`).join('')}</div>
+          <label class="f"><span>Configuración de cóncavos</span><input data-m="conf_concavos" value="${esc(m.conf_concavos)}" placeholder="Ej.: 1 trilla soja + 2 barrotes redondos"></label>
           <div class="sub">Pérdidas</div>
           <div class="grid3">${PERD.map(([k, n]) => `<label class="f"><span>${n}</span><input data-m="${k}" value="${esc(m[k])}" inputmode="decimal"></label>`).join('')}
           ${gir ? `<label class="f"><span>Cuerpos ext. (%)</span><input data-m="ce" value="${esc(m.ce)}" inputmode="decimal"></label>` : ''}</div>
-          <label class="f"><span>Observaciones de esta medición</span><input data-m="obs" value="${esc(m.obs)}" placeholder="Ej.: se cerró cóncavo, hum 14"></label>
+          <label class="f"><span>Observaciones de esta medición</span><input data-m="obs" value="${esc(m.obs)}" placeholder="Ej.: se cerró la apertura, hum 14"></label>
         </div>`;
       });
       h += `<button class="btn sec full" id="btnAddMed">+ Agregar medición</button>`;
@@ -181,9 +186,6 @@
         ${campo('observaciones', 'Observaciones y ajustes (una por renglón)', { tipo: 'area', ph: 'Van como viñetas en el informe' })}
         ${campo('consideraciones', 'Recomendaciones / consideraciones finales (una por renglón)', { tipo: 'area', ph: 'Ej.: Se recomendó reparar púas deschaladoras' })}
         ${campo('obs_planilla', 'Notas generales de la planilla', { tipo: 'area', ph: 'Notas sueltas del lote, del operario…' })}
-      </div>
-      <div class="card"><h2>Pérdidas de precosecha</h2>
-        ${campo('precosecha_gral', 'Precosecha general (kg/ha)', { ph: 'Número o "Despreciables"', ayuda: 'Si la mediste por medición, cargala en cada medición.' })}
       </div>
       <div class="card"><h2>Opcional (se puede completar en la oficina)</h2>
         <div class="grid3">${campo('med_inicial', 'Med. inicial', { num: 1, ph: '1ª' })}${campo('med_final', 'Med. final', { num: 1, ph: 'última' })}${campo('med_incluir', 'Incluir', { ph: 'ej. 2-5' })}</div>
