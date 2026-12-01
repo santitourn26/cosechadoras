@@ -40,7 +40,7 @@
     await guardarYa();
     actual = null;
     $('#btnVolver').hidden = true; $('#subtitulo').textContent = 'Cosechadoras';
-    const ts = (await Meca.store.all()).sort((a, b) => (b.modificado || '').localeCompare(a.modificado || ''));
+    const ts = (await Meca.store.all()).map(reparar).sort((a, b) => (b.modificado || '').localeCompare(a.modificado || ''));
     const pend = ts.filter(t => t.estado === 'listo').length;
     const cfg = MecaGraph.configurado();
     V.innerHTML = `
@@ -58,13 +58,30 @@
         return `<div class="card trabajo" data-uid="${t.uid}">
           <div class="info"><div class="t1">${esc(t.codigo || 'Sin ID')} · ${esc(Meca.maquina(t) || 'Sin máquina')}</div>
           <div class="muted">${esc(Meca.nombreCarpetaCliente(t) || 'Sin cliente')} · ${esc(t.cultivo || '')} · ${(t.mediciones || []).length} med. · ${(t.fotos || []).length} fotos</div></div>
-          <span class="estado ${est[0]}">${est[1]}</span></div>`;
+          <span class="estado ${est[0]}">${est[1]}</span>
+          ${t.estado !== 'listo' ? `<button class="btn peligro chico" data-borrart="${t.uid}" aria-label="Borrar" title="Borrar">🗑</button>` : ''}</div>`;
       }).join('')}
+      ${ts.filter(t => t.estado === 'borrador').length > 1 ? `<button class="btn sec chico" id="btnBorrarBorr" style="margin:0 auto 10px;display:flex">Borrar todos los borradores (${ts.filter(t => t.estado === 'borrador').length})</button>` : ''}
       <button class="btn fab" id="btnNuevo">+ Nuevo trabajo</button>
       <p class="muted" style="text-align:center">Los datos quedan guardados en este teléfono hasta que se envían.</p>
       <p class="pie-marca">MECATECH · SABER MULTIPLICA<br><span id="ver"></span></p>`;
     mostrarVersion();
     V.querySelectorAll('.trabajo').forEach(el => (el.onclick = () => abrir(el.dataset.uid)));
+    V.querySelectorAll('[data-borrart]').forEach(b => (b.onclick = async ev => {
+      ev.stopPropagation();
+      const t = ts.find(x => x.uid === b.dataset.borrart);
+      const txt = (t.codigo && t.codigo.length > 4 ? t.codigo : 'este trabajo') + (Meca.maquina(t) ? ' · ' + Meca.maquina(t) : '');
+      if (!confirm(t.estado === 'enviado' ? `¿Borrar ${txt} del teléfono? En OneDrive queda.` : `¿Borrar el borrador ${txt} y sus fotos? No se puede deshacer.`)) return;
+      await borrarTrabajo(t);
+      vistaLista();
+    }));
+    const bb = $('#btnBorrarBorr');
+    if (bb) bb.onclick = async () => {
+      const vac = ts.filter(t => t.estado === 'borrador');
+      if (!confirm(`¿Borrar los ${vac.length} borradores y sus fotos? Los trabajos pendientes y enviados no se tocan.`)) return;
+      for (const t of vac) await borrarTrabajo(t);
+      vistaLista();
+    };
     $('#btnNuevo').onclick = nuevo;
     const bl = $('#btnLogin'); if (bl) bl.onclick = () => MecaGraph.login();
     const bs = $('#btnSync'); if (bs) bs.onclick = () => sincronizar(false);
@@ -77,6 +94,11 @@
     const el = document.getElementById('ver'); if (el && v) el.textContent = 'Versión ' + v;
   }
   if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('controllerchange', () => setTimeout(mostrarVersion, 500));
+
+  async function borrarTrabajo(t) {
+    for (const f of t.fotos || []) await Meca.store.fotoDel(f.id);
+    await Meca.store.del(t.uid);
+  }
 
   async function nuevo() {
     const ult = (await Meca.store.kvGet('ultimo_tecnico')) || (cuenta && cuenta.name) || '';
@@ -104,9 +126,20 @@
       `<div><span>Pérdida total ${pre !== null ? '(+ precosecha)' : '(precosecha despreciable)'}</span><b>${fmt(cos + (pre || 0))} kg/ha</b></div>`;
   }
 
+  const ESTADOS = ['borrador', 'listo', 'enviado'];
+  function reparar(t) {
+    if (!ESTADOS.includes(t.estado)) {
+      if (t.estado && !t.estado_cultivo) t.estado_cultivo = t.estado;
+      t.estado = t.enviadoEn ? 'enviado' : 'borrador';
+      Meca.store.put(t);
+    }
+    return t;
+  }
+
   async function abrir(id) {
     actual = await Meca.store.get(id);
     if (!actual) return vistaLista();
+    reparar(actual);
     tab = 'trabajo';
     $('#btnVolver').hidden = false;
     vistaTrabajo();
@@ -150,17 +183,17 @@
         <div class="grid2">${campo('cultivo', 'Cultivo', { req: 1, tipo: 'select', opciones: CULTIVOS })}
         ${actual.cultivo === 'Maíz' ? campo('tipo_maiz', 'Maíz temprano / tardío', { tipo: 'select', opciones: ['Temprano', 'Tardío'] }) : '<div></div>'}</div>
         <div class="grid2">${campo('rendimiento', 'Rendimiento (kg/ha)', { num: 1 })}${campo('humedad', 'Humedad (%)', { num: 1 })}</div>
-        ${campo('estado', 'Estado del cultivo', { ph: 'Ej.: Buen estado para la recolección' })}
+        ${campo('estado_cultivo', 'Estado del cultivo', { ph: 'Ej.: Buen estado para la recolección' })}
       </div>`;
     if (tab === 'cosechadora') h += `
       <div class="card"><h2>Cosechadora</h2>
         <div class="grid2">${campo('marca', 'Marca', { req: 1, list: 'dlMarcas' })}${campo('modelo', 'Modelo', { req: 1, ph: 'Ej.: S680' })}</div>
         <datalist id="dlMarcas">${MARCAS.map(c => `<option value="${esc(c)}">`).join('')}</datalist>
-        <div class="grid2">${campo('tipo', 'Tipo', { tipo: 'select', opciones: ['Axial', 'Convencional'] })}${campo('operario', 'Operario')}</div>
+        <div class="grid2">${campo('tipo', 'Sistema de trilla', { tipo: 'select', opciones: ['Axial', 'Convencional', 'Híbrido'] })}${campo('operario', 'Operario')}</div>
         ${campo('contratista', 'Contratista / dueño')}
       </div>
       <div class="card"><h2>Cabezal</h2>
-        ${campo('cabezal', 'Cabezal (marca y modelo)', { ph: 'Ej.: Ombú 10 a 70' })}
+        <div class="grid2">${campo('cabezal', 'Marca y modelo', { ph: 'Ej.: Ombú 10 a 70' })}${campo('cabezal_tipo', 'Tipo de cabezal', { tipo: 'select', opciones: ['Sinfín', 'Draper', 'Maicero multihileras', 'Stripper'] })}</div>
         ${campo('cabezal_coment', 'Comentarios del cabezal', { tipo: 'area', ph: 'Ej.: Buen estado general' })}
       </div>
       <div class="card"><h2>Configuración de la máquina</h2>
@@ -190,7 +223,7 @@
     }
     if (tab === 'fotos') {
       h += `<div class="card"><h2>Fotos</h2>
-        <p class="muted">Elegí qué muestra cada foto: el nombre del archivo queda listo para el informe (cosechadora, trilla, separación, calidad final…).</p>
+        <p class="muted">Cargá todas las fotos que quieras. Quedan como <b>"No va al informe"</b>; a las que quieras en el informe elegiles un nombre (o "Otro nombre" y escribilo): ese nombre es el epígrafe de la foto.</p>
         <div class="row"><label class="btn">📷 Sacar foto<input type="file" accept="image/*" capture="environment" id="inCam" hidden></label>
         <label class="btn sec">🖼️ Galería<input type="file" accept="image/*" multiple id="inGal" hidden></label></div></div>
         <div class="fotos" id="fotos">${actual.fotos.map((f, i) => `
@@ -291,8 +324,7 @@
         try { await Meca.store.fotoPut({ id, blob }); }
         catch (e) { alert('No se pudo guardar la foto (¿memoria llena?): ' + e.message); return; }
         const tipos = actual.fotos.map(f => f.tipo);
-        const sug = ['cosechadora', 'trilla', 'separacion', 'calidad final'].find(k => !tipos.includes(k)) || 'otra';
-        actual.fotos.push({ id, tipo: sug, desc: '' });
+        actual.fotos.push({ id, tipo: 'no', desc: '' });
       }
       await guardarYa(); vistaTrabajo(); toast('Foto guardada');
     };
@@ -325,8 +357,7 @@
     on('#btnZip', descargarZip);
     on('#btnBorrarT', async () => {
       if (!confirm(actual.estado === 'enviado' ? '¿Borrar del teléfono? (En OneDrive queda)' : '¿Borrar este trabajo y sus fotos del teléfono? No se puede deshacer.')) return;
-      for (const f of actual.fotos) await Meca.store.fotoDel(f.id);
-      await Meca.store.del(actual.uid); actual = null; vistaLista();
+      await borrarTrabajo(actual); actual = null; vistaLista();
     });
   }
 
