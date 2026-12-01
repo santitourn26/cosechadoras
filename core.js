@@ -50,17 +50,25 @@
   function nombreCarpetaTrabajo(t) {
     return limpio(`${t.codigo} ${maquina(t)}` + (t.cultivo ? ` - ${t.cultivo}` : ''));
   }
+  // Nombre visible del cliente: sin el "Cosechadora" de adelante
+  const sinPrefijo = c => String(c || '').replace(/^\s*cosechadoras?\b[\s\-–]*/i, '').trim();
+  const clave = c => limpio(sinPrefijo(c)).toLowerCase();
+  let CLIENTES = [];   // nombres reales de carpeta en OneDrive (los carga app.js)
+  function setClientes(l) { CLIENTES = l || []; }
+  // Carpeta real: si coincide con una existente se usa tal cual; si no, "Cosechadora <cliente>"
   function nombreCarpetaCliente(t) {
     const pref = (window.MECATECH_CONFIG && MECATECH_CONFIG.prefijoCliente) || 'Cosechadora ';
     const c = limpio(t.cliente_carpeta);
     if (!c) return '';
-    return c.toLowerCase().startsWith(pref.trim().toLowerCase()) ? c : limpio(pref + c);
+    const hit = CLIENTES.find(x => clave(x) === clave(c));
+    if (hit) return hit;
+    return limpio(pref + sinPrefijo(c));
   }
   function nombreCarpetaFotos(t) {
     return limpio('Fotos - Ubicación' + (t.lugar ? ' ' + t.lugar : ''));
   }
   function nombrePlanilla(t) {
-    const cli = t.razon_social || t.productor || nombreCarpetaCliente(t).replace(/^cosechadora\s*/i, '');
+    const cli = t.razon_social || t.productor || sinPrefijo(nombreCarpetaCliente(t));
     return limpio(`${t.codigo} Planilla cosechadora - ${cli}`) + '.xlsx';
   }
 
@@ -146,5 +154,5 @@
     return { err, av };
   }
 
-  window.Meca = { store, limpio, maquina, nombreCarpetaTrabajo, nombreCarpetaCliente, nombreCarpetaFotos, nombrePlanilla, TIPOS_FOTO, nombresFotos, archivosTrabajo, prepararFoto, validar };
+  window.Meca = { sinPrefijo, setClientes, store, limpio, maquina, nombreCarpetaTrabajo, nombreCarpetaCliente, nombreCarpetaFotos, nombrePlanilla, TIPOS_FOTO, nombresFotos, archivosTrabajo, prepararFoto, validar };
 })();

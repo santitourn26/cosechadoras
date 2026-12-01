@@ -58,7 +58,7 @@
         const est = t.error && t.estado === 'listo' ? ['error', 'Error al enviar'] : t.estado === 'enviado' ? ['enviado', 'Enviado'] : t.estado === 'listo' ? ['listo', 'Pendiente de envío'] : ['borrador', 'Borrador'];
         return `<div class="card trabajo" data-uid="${t.uid}">
           <div class="info"><div class="t1">${esc(t.codigo || 'Sin ID')} · ${esc(Meca.maquina(t) || 'Sin máquina')}</div>
-          <div class="muted">${esc(Meca.nombreCarpetaCliente(t) || 'Sin cliente')} · ${esc(t.cultivo || '')} · ${(t.mediciones || []).length} med. · ${(t.fotos || []).length} fotos</div></div>
+          <div class="muted">${esc(Meca.sinPrefijo(Meca.nombreCarpetaCliente(t)) || 'Sin cliente')} · ${esc(t.cultivo || '')} · ${(t.mediciones || []).length} med. · ${(t.fotos || []).length} fotos</div></div>
           <span class="estado ${est[0]}">${est[1]}</span>
           ${t.estado !== 'listo' ? `<button class="btn peligro chico" data-borrart="${t.uid}" aria-label="Borrar" title="Borrar">🗑</button>` : ''}</div>`;
       }).join('')}
@@ -174,8 +174,8 @@
     if (tab === 'trabajo') h += `
       <div class="card"><h2>Trabajo</h2>
         <div class="grid2">${campo('codigo', 'ID del trabajo', { req: 1, ph: 'C26-123', upper: 1 })}${campo('fecha', 'Fecha', { req: 1, tipo: 'date' })}</div>
-        ${campo('cliente_carpeta', 'Cliente (carpeta en OneDrive)', { req: 1, list: 'dlClientes', ph: 'Elegí o escribí uno nuevo', ayuda: clientes.length ? `Elegí de la lista (${clientes.length} clientes). Si es nuevo, escribí "Apellido - Razón social".` : 'Iniciá sesión con señal para traer la lista de clientes.' })}
-        <datalist id="dlClientes">${clientes.map(c => `<option value="${esc(c)}">`).join('')}</datalist>
+        ${campo('cliente_carpeta', 'Cliente', { req: 1, list: 'dlClientes', ph: 'Elegí o escribí uno nuevo', ayuda: clientes.length ? `Elegí de la lista (${clientes.length} clientes). Si es nuevo, escribí "Apellido - Razón social" y se crea la carpeta.` : 'Iniciá sesión con señal para traer la lista de clientes.' })}
+        <datalist id="dlClientes">${clientes.map(c => `<option value="${esc(Meca.sinPrefijo(c))}">`).join('')}</datalist>
         ${campo('razon_social', 'Razón social (portada del informe)', { ph: 'Ej.: El Mallín SA' })}
         ${campo('productor', 'Productor')}
         <div class="grid2">${campo('tecnico', 'Técnico', { req: 1 })}${campo('lugar', 'Lugar / ubicación', { ph: 'Ej.: Tandil' })}</div>
@@ -392,7 +392,7 @@
       await Meca.store.put(t);
       if (actual && actual.uid === id) actual = t;
       const cli = Meca.nombreCarpetaCliente(t);
-      if (!clientes.includes(cli)) { clientes.push(cli); Meca.store.kvSet('clientes', clientes); }
+      if (!clientes.includes(cli)) { clientes.push(cli); Meca.setClientes(clientes); Meca.store.kvSet('clientes', clientes); }
       toast(`✓ ${t.codigo} enviado a OneDrive`, 3500);
       return true;
     } catch (e) {
@@ -417,7 +417,7 @@
   async function actualizarClientes() {
     if (!navigator.onLine || !cuenta) return;
     try {
-      clientes = await MecaGraph.listarClientes();
+      clientes = await MecaGraph.listarClientes(); Meca.setClientes(clientes);
       await Meca.store.kvSet('clientes', clientes);
     } catch (e) {
       console.warn(e);
@@ -430,7 +430,7 @@
   $('#btnVolver').onclick = vistaLista;
   (async () => {
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-    clientes = (await Meca.store.kvGet('clientes')) || [];
+    clientes = (await Meca.store.kvGet('clientes')) || []; Meca.setClientes(clientes);
     pintarRed();
     await vistaLista();
     cuenta = await MecaGraph.init();
