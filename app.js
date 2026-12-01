@@ -38,6 +38,7 @@
   // ---------- LISTA ----------
   async function vistaLista() {
     await guardarYa();
+    if (hayNueva) { location.reload(); return; }
     actual = null;
     $('#btnVolver').hidden = true; $('#subtitulo').textContent = 'Cosechadoras';
     const ts = (await Meca.store.all()).map(reparar).sort((a, b) => (b.modificado || '').localeCompare(a.modificado || ''));
@@ -438,7 +439,23 @@
     await actualizarClientes();
     sincronizar(true);
   })();
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(e => console.warn('SW', e));
+  // Actualización automática: busca versión nueva al abrir y al volver a la app;
+  // cuando la nueva toma el control, recarga (en la lista enseguida; con un trabajo abierto, al volver a la lista).
+  let hayNueva = false;
+  if ('serviceWorker' in navigator) {
+    const hadCtrl = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+      const buscar = () => navigator.onLine && reg.update().catch(() => {});
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) buscar(); });
+      addEventListener('online', buscar);
+    }).catch(e => console.warn('SW', e));
+    navigator.serviceWorker.addEventListener('controllerchange', async () => {
+      if (!hadCtrl) return; // primera instalación: no hace falta recargar
+      await guardarYa();
+      if (!actual) location.reload();
+      else { hayNueva = true; toast('Hay una versión nueva de la app: se aplica al volver a la lista', 5000); }
+    });
+  }
   // test hooks
   window.__app = { vistaLista, abrir };
 })();

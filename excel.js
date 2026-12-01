@@ -20,7 +20,7 @@
     ['estado', 'Estado del cultivo', 'Ej.: Buen estado para la recolección'],
     ['_sec', 'COSECHADORA', ''],
     ['contratista', 'Contratista', 'Vacío = "Dueño" de la planilla'],
-    ['tipo', 'Tipo', 'Axial / Convencional'],
+    ['tipo', 'Tipo', 'Axial / Convencional / Híbrido'],
     ['marca', 'Marca', 'Vacío = se toma del nombre de la carpeta'],
     ['modelo', 'Modelo', 'Vacío = se toma del nombre de la carpeta'],
     ['bloque', 'Máquina en la planilla', 'Sólo si la planilla tiene varias máquinas: texto de la celda "Máquina" (ej. JD S670)'],
@@ -133,12 +133,12 @@
       tipo_maiz: t.cultivo === 'Maíz' ? t.tipo_maiz : null,
       rendimiento: val(t.rendimiento),
       humedad: val(t.humedad),
-      estado: t.estado,
+      estado: t.estado_cultivo,
       contratista: t.contratista,
       tipo: t.tipo,
       marca: t.marca,
       modelo: t.modelo,
-      cabezal: t.cabezal,
+      cabezal: [t.cabezal, t.cabezal_tipo && t.cabezal ? `(${t.cabezal_tipo})` : t.cabezal_tipo].filter(Boolean).join(' ') || null,
       cabezal_coment: t.cabezal_coment,
       mediciones: t.med_incluir,
       med_inicial: val(t.med_inicial),
@@ -171,7 +171,7 @@
       ws.getCell(r, 3).font = { italic: true, color: { argb: 'FF808080' }, size: 9 };
       for (let c = 1; c <= 3; c++) ws.getCell(r, c).border = { bottom: thin };
       if (['observaciones', 'consideraciones', 'concavos', 'estado', 'cabezal_coment'].includes(k)) ws.getRow(r).height = 60;
-      if (k === 'tipo') ws.getCell(r, 2).dataValidation = { type: 'list', allowBlank: true, formulae: ['"Axial,Convencional"'] };
+      if (k === 'tipo') ws.getCell(r, 2).dataValidation = { type: 'list', allowBlank: true, formulae: ['"Axial,Convencional,Híbrido"'] };
       if (k === 'tipo_maiz') ws.getCell(r, 2).dataValidation = { type: 'list', allowBlank: true, formulae: ['"Temprano,Tardío"'] };
     }
     ws.getColumn(1).width = 36; ws.getColumn(2).width = 60; ws.getColumn(3).width = 60;

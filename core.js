@@ -66,14 +66,14 @@
 
   // Tipos de foto -> nombre de archivo que entiende el generador (epígrafe automático)
   const TIPOS_FOTO = [
-    ['cosechadora', 'Cosechadora evaluada (Figura 1)'],
-    ['trilla', 'Cóncavos de trilla'],
-    ['separacion', 'Cóncavos de separación'],
-    ['calidad final', 'Calidad del material (config. final)'],
-    ['cabezal', 'Cabezal'],
-    ['zarandas', 'Zarandas'],
-    ['otra', 'Otra (escribir qué muestra)'],
     ['no', 'No va al informe'],
+    ['cosechadora', 'Informe: Cosechadora evaluada (Figura 1)'],
+    ['trilla', 'Informe: Cóncavos de trilla'],
+    ['separacion', 'Informe: Cóncavos de separación'],
+    ['calidad final', 'Informe: Calidad del material (config. final)'],
+    ['cabezal', 'Informe: Cabezal'],
+    ['zarandas', 'Informe: Zarandas'],
+    ['otra', 'Informe: Otro nombre (escribirlo)'],
   ];
   // Devuelve [{foto, nombre}] con nombres únicos: trilla.jpg, trilla 2.jpg, ...
   function nombresFotos(fotos) {
@@ -134,7 +134,7 @@
     const meds = (t.mediciones || []).filter(m => m.cabezal !== '' && m.cabezal != null || m.cola !== '' && m.cola != null);
     if (!meds.length) err.push('Al menos una medición con pérdidas de cabezal o cola');
     if (t.cultivo === 'Maíz' && !t.tipo_maiz) av.push('Maíz: falta indicar temprano / tardío');
-    if (!t.tipo) av.push('Falta tipo de cosechadora (Axial / Convencional)');
+    if (!t.tipo) av.push('Falta sistema de trilla (Axial / Convencional / Híbrido)');
     if (!t.humedad) av.push('Falta humedad del grano');
     if (!t.rendimiento) av.push('Falta rendimiento');
     if (!t.cabezal_coment) av.push('Faltan comentarios del cabezal (el informe los pide)');
