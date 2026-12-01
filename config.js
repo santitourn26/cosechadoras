@@ -2,9 +2,9 @@
 // Completar después de registrar la app en Microsoft Entra ID (ver INSTRUCCIONES.md).
 window.MECATECH_CONFIG = {
   // "Id. de aplicación (cliente)" del registro en Entra ID
-  clientId: 'PEGAR_CLIENT_ID',
+  clientId: '5c5c35f6-76b6-4390-b5f6-191920f290f8',
   // "Id. de directorio (inquilino)" del registro en Entra ID
-  tenantId: 'PEGAR_TENANT_ID',
+  tenantId: '4a41f1c0-ed76-432a-833a-d966b4383c08',
 
   // Vínculo para compartir de la carpeta "Cosechadoras" (OneDrive > Compartir > Copiar vínculo).
   // Es lo que usan los técnicos que NO son dueños de la carpeta.
