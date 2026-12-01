@@ -1,0 +1,385 @@
+// App de campo MECATECH - Cosechadoras
+(function () {
+  const $ = s => document.querySelector(s);
+  const V = $('#vista');
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const toast = (m, ms = 2500) => { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('on'), ms); };
+  const hoy = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
+  const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
+
+  const CULTIVOS = ['Soja', 'Maíz', 'Girasol', 'Trigo', 'Cebada', 'Sorgo', 'Colza', 'Arveja', 'Maní', 'Avena', 'Camelina'];
+  const MARCAS = ['John Deere', 'Case', 'New Holland', 'Claas', 'Massey Ferguson', 'Challenger', 'Fendt', 'Deutz', 'Vassalli', 'Don Roque', 'Metalfor', 'Bernardin', 'Gleaner', 'AGCO', 'Ideal'];
+  const REG = [['vel', 'Vel. avance (km/h)'], ['rotor', 'RPM rotor'], ['concavo', 'Cóncavo'], ['viento', 'RPM viento'], ['zar_sup', 'Zaranda sup'], ['zar_inf', 'Zaranda inf']];
+  const PERD = [['cabezal', 'Pérd. cabezal (kg/ha)'], ['cola', 'Pérd. cola (kg/ha)'], ['precosecha', 'Precosecha (kg/ha)']];
+
+  let actual = null;   // trabajo abierto
+  let tab = 'trabajo';
+  let clientes = [];
+  let cuenta = null;
+  let subiendo = false;
+
+  // ---------- estado de red / sesión ----------
+  function pintarRed() {
+    const p = $('#red');
+    if (!navigator.onLine) { p.textContent = 'Sin señal'; p.className = 'pill off'; }
+    else { p.textContent = cuenta ? (cuenta.name || cuenta.username).split(' ')[0] : 'En línea'; p.className = 'pill'; }
+  }
+  addEventListener('online', () => { pintarRed(); sincronizar(true); });
+  addEventListener('offline', pintarRed);
+
+  // ---------- guardado ----------
+  let tGuardar;
+  function guardarPronto() {
+    clearTimeout(tGuardar);
+    tGuardar = setTimeout(() => actual && Meca.store.put(actual), 400);
+  }
+  async function guardarYa() { clearTimeout(tGuardar); if (actual) await Meca.store.put(actual); }
+
+  // ---------- LISTA ----------
+  async function vistaLista() {
+    await guardarYa();
+    actual = null;
+    $('#btnVolver').hidden = true; $('#subtitulo').textContent = 'Cosechadoras';
+    const ts = (await Meca.store.all()).sort((a, b) => (b.modificado || '').localeCompare(a.modificado || ''));
+    const pend = ts.filter(t => t.estado === 'listo').length;
+    const cfg = MecaGraph.configurado();
+    V.innerHTML = `
+      <div class="card">
+        ${!cfg ? `<p class="warn"><b>Falta configurar la conexión con OneDrive</b> (config.js). Mientras tanto podés cargar trabajos y exportarlos en ZIP.</p>` :
+          cuenta ? `<div class="row"><div><div class="muted">Sesión</div><b>${esc(cuenta.name || '')}</b><div class="muted">${esc(cuenta.username)}</div></div>
+              <button class="btn sec chico" id="btnSync" style="flex:none" ${pend ? '' : 'disabled'}>Enviar pendientes (${pend})</button></div>
+              <div id="prog" class="progreso"></div>`
+          : `<p>Iniciá sesión con tu cuenta <b>@mecatech</b> una vez (con señal). Después podés trabajar sin conexión.</p>
+             <button class="btn full" id="btnLogin" ${navigator.onLine ? '' : 'disabled'}>Iniciar sesión con Microsoft</button>`}
+      </div>
+      ${ts.length ? '' : '<p class="muted" style="text-align:center;margin:40px 0">Todavía no hay trabajos cargados en este teléfono.</p>'}
+      ${ts.map(t => {
+        const est = t.error && t.estado === 'listo' ? ['error', 'Error al enviar'] : t.estado === 'enviado' ? ['enviado', 'Enviado'] : t.estado === 'listo' ? ['listo', 'Pendiente de envío'] : ['borrador', 'Borrador'];
+        return `<div class="card trabajo" data-uid="${t.uid}">
+          <div class="info"><div class="t1">${esc(t.codigo || 'Sin ID')} · ${esc(Meca.maquina(t) || 'Sin máquina')}</div>
+          <div class="muted">${esc(Meca.nombreCarpetaCliente(t) || 'Sin cliente')} · ${esc(t.cultivo || '')} · ${(t.mediciones || []).length} med. · ${(t.fotos || []).length} fotos</div></div>
+          <span class="estado ${est[0]}">${est[1]}</span></div>`;
+      }).join('')}
+      <button class="btn fab" id="btnNuevo">+ Nuevo trabajo</button>
+      <p class="muted" style="text-align:center">Los datos quedan guardados en este teléfono hasta que se envían.</p>`;
+    V.querySelectorAll('.trabajo').forEach(el => (el.onclick = () => abrir(el.dataset.uid)));
+    $('#btnNuevo').onclick = nuevo;
+    const bl = $('#btnLogin'); if (bl) bl.onclick = () => MecaGraph.login();
+    const bs = $('#btnSync'); if (bs) bs.onclick = () => sincronizar(false);
+  }
+
+  async function nuevo() {
+    const ult = (await Meca.store.kvGet('ultimo_tecnico')) || (cuenta && cuenta.name) || '';
+    const t = {
+      uid: uid(), creado: new Date().toISOString(), estado: 'borrador',
+      codigo: 'C' + String(new Date().getFullYear()).slice(2) + '-', fecha: hoy(), tecnico: ult,
+      mediciones: [nuevaMed()], fotos: [],
+    };
+    await Meca.store.put(t);
+    abrir(t.uid);
+  }
+  const nuevaMed = prev => {
+    const m = { vel: '', rotor: '', concavo: '', viento: '', zar_sup: '', zar_inf: '', cabezal: '', cola: '', ce: '', precosecha: '', obs: '' };
+    if (prev) REG.forEach(([k]) => (m[k] = prev[k]));
+    return m;
+  };
+
+  async function abrir(id) {
+    actual = await Meca.store.get(id);
+    if (!actual) return vistaLista();
+    tab = 'trabajo';
+    $('#btnVolver').hidden = false;
+    vistaTrabajo();
+  }
+
+  // ---------- EDITOR ----------
+  const TABS = [['trabajo', 'Trabajo'], ['cosechadora', 'Cosechadora'], ['mediciones', 'Mediciones'], ['fotos', 'Fotos'], ['cierre', 'Observaciones'], ['enviar', 'Revisar y enviar']];
+
+  function campo(k, etq, o = {}) {
+    const v = actual[k] == null ? '' : actual[k];
+    const req = o.req ? ' req' : '';
+    let inp;
+    if (o.tipo === 'select') inp = `<select data-k="${k}"><option value=""></option>${o.opciones.map(x => `<option ${x === v ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`;
+    else if (o.tipo === 'area') inp = `<textarea data-k="${k}" placeholder="${esc(o.ph || '')}">${esc(v)}</textarea>`;
+    else inp = `<input data-k="${k}" value="${esc(v)}" type="${o.tipo || 'text'}" ${o.num ? 'inputmode="decimal"' : ''} ${o.list ? `list="${o.list}"` : ''} placeholder="${esc(o.ph || '')}" ${o.upper ? 'autocapitalize="characters"' : ''} autocomplete="off">`;
+    return `<label class="f${req}"><span>${esc(etq)}</span>${inp}${o.ayuda ? `<span class="muted" style="margin-top:3px">${o.ayuda}</span>` : ''}</label>`;
+  }
+
+  function vistaTrabajo() {
+    $('#subtitulo').textContent = actual.codigo && actual.codigo.length > 4 ? actual.codigo : 'Nuevo trabajo';
+    const bloqueado = actual.estado === 'enviado';
+    const { err } = Meca.validar(actual);
+    const faltaEn = {
+      trabajo: err.some(e => /ID|Cliente|Técnico|Fecha|Cultivo/.test(e)),
+      cosechadora: err.some(e => /Marca|Modelo/.test(e)),
+      mediciones: err.some(e => /medición/.test(e)),
+    };
+    let h = `<nav class="tabs">${TABS.map(([k, n]) => `<button data-tab="${k}" class="${k === tab ? 'on' : ''}">${n}${faltaEn[k] ? '<span class="dot"></span>' : ''}</button>`).join('')}</nav>`;
+    if (bloqueado && tab !== 'enviar') h += `<div class="card"><b class="okc">Trabajo enviado.</b> <span class="muted">Para corregir algo, andá a "Revisar y enviar" → Reabrir.</span></div>`;
+    h += `<fieldset ${bloqueado && tab !== 'enviar' ? 'disabled' : ''} style="border:0;padding:0;margin:0">`;
+    if (tab === 'trabajo') h += `
+      <div class="card"><h2>Trabajo</h2>
+        <div class="grid2">${campo('codigo', 'ID del trabajo', { req: 1, ph: 'C26-123', upper: 1 })}${campo('fecha', 'Fecha', { req: 1, tipo: 'date' })}</div>
+        ${campo('cliente_carpeta', 'Cliente (carpeta en OneDrive)', { req: 1, list: 'dlClientes', ph: 'Elegí o escribí uno nuevo', ayuda: clientes.length ? `Elegí de la lista (${clientes.length} clientes). Si es nuevo, escribí "Apellido - Razón social".` : 'Iniciá sesión con señal para traer la lista de clientes.' })}
+        <datalist id="dlClientes">${clientes.map(c => `<option value="${esc(c)}">`).join('')}</datalist>
+        ${campo('razon_social', 'Razón social (portada del informe)', { ph: 'Ej.: El Mallín SA' })}
+        ${campo('productor', 'Productor')}
+        <div class="grid2">${campo('tecnico', 'Técnico', { req: 1 })}${campo('lugar', 'Lugar / ubicación', { ph: 'Ej.: Tandil' })}</div>
+      </div>
+      <div class="card"><h2>Cultivo</h2>
+        <div class="grid2">${campo('cultivo', 'Cultivo', { req: 1, tipo: 'select', opciones: CULTIVOS })}
+        ${actual.cultivo === 'Maíz' ? campo('tipo_maiz', 'Maíz temprano / tardío', { tipo: 'select', opciones: ['Temprano', 'Tardío'] }) : '<div></div>'}</div>
+        <div class="grid2">${campo('rendimiento', 'Rendimiento (kg/ha)', { num: 1 })}${campo('humedad', 'Humedad (%)', { num: 1 })}</div>
+        ${campo('estado', 'Estado del cultivo', { ph: 'Ej.: Buen estado para la recolección' })}
+      </div>`;
+    if (tab === 'cosechadora') h += `
+      <div class="card"><h2>Cosechadora</h2>
+        <div class="grid2">${campo('marca', 'Marca', { req: 1, list: 'dlMarcas' })}${campo('modelo', 'Modelo', { req: 1, ph: 'Ej.: S680' })}</div>
+        <datalist id="dlMarcas">${MARCAS.map(c => `<option value="${esc(c)}">`).join('')}</datalist>
+        <div class="grid2">${campo('tipo', 'Tipo', { tipo: 'select', opciones: ['Axial', 'Convencional'] })}${campo('operario', 'Operario')}</div>
+        ${campo('contratista', 'Contratista / dueño')}
+      </div>
+      <div class="card"><h2>Cabezal</h2>
+        ${campo('cabezal', 'Cabezal (marca y modelo)', { ph: 'Ej.: Ombú 10 a 70' })}
+        ${campo('cabezal_coment', 'Comentarios del cabezal', { tipo: 'area', ph: 'Ej.: Buen estado general' })}
+      </div>
+      <div class="card"><h2>Configuración de la máquina</h2>
+        ${campo('concavos', 'Cóncavos y configuración', { tipo: 'area', ph: 'Ej.: La cosechadora presentaba 1 cóncavo de trilla de soja y 2 de barrotes redondos…' })}
+      </div>`;
+    if (tab === 'mediciones') {
+      const gir = actual.cultivo === 'Girasol';
+      h += `<p class="muted">Cada medición arranca con las regulaciones de la anterior: cambiá sólo lo que ajustaste.</p>`;
+      actual.mediciones.forEach((m, i) => {
+        h += `<div class="card med ${m.excluir ? 'excl' : ''}" data-i="${i}">
+          <div class="cab"><h3>Medición ${i + 1}</h3>
+            <div class="row" style="flex:none;gap:6px">
+              <label class="chk"><input type="checkbox" data-m="excluir" ${m.excluir ? 'checked' : ''}> No incluir</label>
+              <button class="btn peligro chico" data-borrar="${i}" aria-label="Borrar">✕</button></div></div>
+          <div class="sub">Regulaciones</div>
+          <div class="grid3">${REG.map(([k, n]) => `<label class="f"><span>${n}</span><input data-m="${k}" value="${esc(m[k])}" inputmode="decimal"></label>`).join('')}</div>
+          <div class="sub">Pérdidas</div>
+          <div class="grid3">${PERD.map(([k, n]) => `<label class="f"><span>${n}</span><input data-m="${k}" value="${esc(m[k])}" inputmode="decimal"></label>`).join('')}
+          ${gir ? `<label class="f"><span>Cuerpos ext. (%)</span><input data-m="ce" value="${esc(m.ce)}" inputmode="decimal"></label>` : ''}</div>
+          <label class="f"><span>Observaciones de esta medición</span><input data-m="obs" value="${esc(m.obs)}" placeholder="Ej.: se cerró cóncavo, hum 14"></label>
+        </div>`;
+      });
+      h += `<button class="btn sec full" id="btnAddMed">+ Agregar medición</button>`;
+    }
+    if (tab === 'fotos') {
+      h += `<div class="card"><h2>Fotos</h2>
+        <p class="muted">Elegí qué muestra cada foto: el nombre del archivo queda listo para el informe (cosechadora, trilla, separación, calidad final…).</p>
+        <div class="row"><label class="btn">📷 Sacar foto<input type="file" accept="image/*" capture="environment" id="inCam" hidden></label>
+        <label class="btn sec">🖼️ Galería<input type="file" accept="image/*" multiple id="inGal" hidden></label></div></div>
+        <div class="fotos" id="fotos">${actual.fotos.map((f, i) => `
+          <div class="foto" data-i="${i}"><img data-foto="${f.id}" alt="">
+          <div class="pie"><select data-f="tipo">${Meca.TIPOS_FOTO.map(([k, n]) => `<option value="${k}" ${k === f.tipo ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
+          ${f.tipo === 'otra' ? `<input data-f="desc" value="${esc(f.desc || '')}" placeholder="Ej.: púas deschaladoras gastadas">` : ''}
+          <button class="btn peligro chico full" data-borrarf="${i}">Borrar</button></div></div>`).join('')}</div>`;
+    }
+    if (tab === 'cierre') h += `
+      <div class="card"><h2>Observaciones y ajustes</h2>
+        ${campo('observaciones', 'Observaciones y ajustes (una por renglón)', { tipo: 'area', ph: 'Van como viñetas en el informe' })}
+        ${campo('consideraciones', 'Recomendaciones / consideraciones finales (una por renglón)', { tipo: 'area', ph: 'Ej.: Se recomendó reparar púas deschaladoras' })}
+        ${campo('obs_planilla', 'Notas generales de la planilla', { tipo: 'area', ph: 'Notas sueltas del lote, del operario…' })}
+      </div>
+      <div class="card"><h2>Pérdidas de precosecha</h2>
+        ${campo('precosecha_gral', 'Precosecha general (kg/ha)', { ph: 'Número o "Despreciables"', ayuda: 'Si la mediste por medición, cargala en cada medición.' })}
+      </div>
+      <div class="card"><h2>Opcional (se puede completar en la oficina)</h2>
+        <div class="grid3">${campo('med_inicial', 'Med. inicial', { num: 1, ph: '1ª' })}${campo('med_final', 'Med. final', { num: 1, ph: 'última' })}${campo('med_incluir', 'Incluir', { ph: 'ej. 2-5' })}</div>
+        <div class="grid2">${campo('precio', 'Precio (USD/t)', { num: 1 })}${campo('precio_texto', 'Texto del precio', { ph: 'Pizarra Rosario del día…' })}</div>
+      </div>`;
+    if (tab === 'enviar') h += vistaEnviar();
+    h += '</fieldset>';
+    V.innerHTML = h;
+    enlazarEditor();
+  }
+
+  function vistaEnviar() {
+    const { err, av } = Meca.validar(actual);
+    const cli = Meca.nombreCarpetaCliente(actual), trab = Meca.nombreCarpetaTrabajo(actual);
+    const nuevoCli = cli && clientes.length && !clientes.some(c => c.toLowerCase() === cli.toLowerCase());
+    const fotos = Meca.nombresFotos(actual.fotos);
+    let h = `<div class="card"><h2>Se va a crear en OneDrive</h2>
+      <div class="muted">Cosechadoras /</div><div><b>${esc(cli || '¿cliente?')}</b> ${nuevoCli ? '<span class="warn">(cliente nuevo: se crea la carpeta)</span>' : ''}</div>
+      <div style="padding-left:14px">/ <b>${esc(trab)}</b>
+        <ul class="lista"><li>Datos informe.xlsx</li><li>${esc(Meca.nombrePlanilla(actual))}</li>
+        <li>${esc(Meca.nombreCarpetaFotos(actual))} / ${fotos.length} fotos${fotos.length ? ': ' + fotos.map(x => esc(x.nombre)).join(', ') : ''}</li></ul></div></div>`;
+    if (err.length) h += `<div class="card"><h2 class="err">Falta completar</h2><ul class="lista err">${err.map(e => `<li>${esc(e)}</li>`).join('')}</ul></div>`;
+    if (av.length) h += `<div class="card"><h2 class="warn">Revisar (no impide enviar)</h2><ul class="lista warn">${av.map(e => `<li>${esc(e)}</li>`).join('')}</ul></div>`;
+    if (actual.error) h += `<div class="card"><b class="err">Último intento de envío falló:</b> <span class="muted">${esc(actual.error)}</span></div>`;
+    h += `<div class="card">`;
+    if (actual.estado === 'enviado') {
+      h += `<p class="okc"><b>Enviado</b> el ${new Date(actual.enviadoEn).toLocaleString('es-AR')}</p><p class="muted">${esc(actual.rutaOneDrive || '')}</p>
+        <p class="muted">Ya se puede pedir el informe: "armá el informe de la ${esc(actual.codigo)}".</p>
+        <button class="btn sec full" id="btnReabrir">Reabrir para corregir</button>`;
+    } else if (actual.estado === 'listo') {
+      h += `<p><b class="warn">Listo, pendiente de envío.</b> Se envía solo cuando haya señal y la app esté abierta.</p>
+        <button class="btn ok full" id="btnEnviarYa" ${navigator.onLine && cuenta ? '' : 'disabled'}>Enviar ahora</button>
+        <div id="prog" class="progreso"></div>
+        <button class="btn sec full" id="btnVolverBorrador" style="margin-top:8px">Seguir editando</button>`;
+    } else {
+      h += `<button class="btn full" id="btnListo" ${err.length ? 'disabled' : ''}>Marcar como listo para enviar</button>`;
+    }
+    h += `<div class="row" style="margin-top:10px"><button class="btn sec" id="btnZip">Descargar ZIP</button>
+      <button class="btn peligro" id="btnBorrarT">Borrar trabajo</button></div>
+      <p class="muted">El ZIP es un respaldo: tiene la misma carpeta, por si hay que subirla a mano.</p></div>`;
+    return h;
+  }
+
+  function enlazarEditor() {
+    V.querySelectorAll('[data-tab]').forEach(b => (b.onclick = async () => { await guardarYa(); tab = b.dataset.tab; vistaTrabajo(); scrollTo(0, 0); }));
+    V.querySelectorAll('[data-k]').forEach(el => {
+      const ev = el.tagName === 'SELECT' ? 'change' : 'input';
+      el.addEventListener(ev, () => {
+        let v = el.value;
+        if (el.dataset.k === 'codigo') { v = v.toUpperCase().replace(/\s/g, ''); if (v !== el.value) el.value = v; }
+        actual[el.dataset.k] = v;
+        if (el.dataset.k === 'tecnico') Meca.store.kvSet('ultimo_tecnico', v);
+        guardarPronto();
+        if (el.dataset.k === 'cultivo') vistaTrabajo();
+      });
+    });
+    V.querySelectorAll('.med').forEach(card => {
+      const i = +card.dataset.i;
+      card.querySelectorAll('[data-m]').forEach(el => el.addEventListener(el.type === 'checkbox' ? 'change' : 'input', () => {
+        actual.mediciones[i][el.dataset.m] = el.type === 'checkbox' ? el.checked : el.value;
+        if (el.type === 'checkbox') card.classList.toggle('excl', el.checked);
+        guardarPronto();
+      }));
+    });
+    V.querySelectorAll('[data-borrar]').forEach(b => (b.onclick = () => {
+      if (!confirm('¿Borrar la medición ' + (+b.dataset.borrar + 1) + '?')) return;
+      actual.mediciones.splice(+b.dataset.borrar, 1); guardarPronto(); vistaTrabajo();
+    }));
+    const am = $('#btnAddMed');
+    if (am) am.onclick = () => { actual.mediciones.push(nuevaMed(actual.mediciones[actual.mediciones.length - 1])); guardarPronto(); vistaTrabajo(); setTimeout(() => scrollTo(0, document.body.scrollHeight), 50); };
+    // fotos
+    const cargar = async files => {
+      for (const file of files) {
+        toast('Guardando foto…');
+        const blob = await Meca.prepararFoto(file, MECATECH_CONFIG.fotoMaxPx || 2400);
+        const id = uid();
+        try { await Meca.store.fotoPut({ id, blob }); }
+        catch (e) { alert('No se pudo guardar la foto (¿memoria llena?): ' + e.message); return; }
+        const tipos = actual.fotos.map(f => f.tipo);
+        const sug = ['cosechadora', 'trilla', 'separacion', 'calidad final'].find(k => !tipos.includes(k)) || 'otra';
+        actual.fotos.push({ id, tipo: sug, desc: '' });
+      }
+      await guardarYa(); vistaTrabajo(); toast('Foto guardada');
+    };
+    ['#inCam', '#inGal'].forEach(s => { const el = $(s); if (el) el.onchange = () => { cargar([...el.files]); el.value = ''; }; });
+    V.querySelectorAll('img[data-foto]').forEach(async img => {
+      const f = await Meca.store.fotoGet(img.dataset.foto);
+      if (f) { img.src = URL.createObjectURL(f.blob); img.onload = () => URL.revokeObjectURL(img.src); }
+    });
+    V.querySelectorAll('.foto').forEach(card => {
+      const i = +card.dataset.i;
+      card.querySelectorAll('[data-f]').forEach(el => el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', () => {
+        actual.fotos[i][el.dataset.f] = el.value; guardarPronto();
+        if (el.tagName === 'SELECT') vistaTrabajo();
+      }));
+    });
+    V.querySelectorAll('[data-borrarf]').forEach(b => (b.onclick = async () => {
+      if (!confirm('¿Borrar esta foto?')) return;
+      const [f] = actual.fotos.splice(+b.dataset.borrarf, 1);
+      await Meca.store.fotoDel(f.id); await guardarYa(); vistaTrabajo();
+    }));
+    // enviar
+    const on = (id, fn) => { const el = $(id); if (el) el.onclick = fn; };
+    on('#btnListo', async () => { actual.estado = 'listo'; actual.error = null; await guardarYa(); vistaTrabajo(); sincronizar(true); });
+    on('#btnVolverBorrador', async () => { actual.estado = 'borrador'; await guardarYa(); vistaTrabajo(); });
+    on('#btnReabrir', async () => {
+      if (!confirm('Al volver a enviar se reemplazan los archivos en OneDrive. Si en la oficina ya modificaron el Excel, esos cambios se pierden. ¿Reabrir?')) return;
+      actual.estado = 'borrador'; await guardarYa(); tab = 'trabajo'; vistaTrabajo();
+    });
+    on('#btnEnviarYa', () => enviarUno(actual.uid));
+    on('#btnZip', descargarZip);
+    on('#btnBorrarT', async () => {
+      if (!confirm(actual.estado === 'enviado' ? '¿Borrar del teléfono? (En OneDrive queda)' : '¿Borrar este trabajo y sus fotos del teléfono? No se puede deshacer.')) return;
+      for (const f of actual.fotos) await Meca.store.fotoDel(f.id);
+      await Meca.store.del(actual.uid); actual = null; vistaLista();
+    });
+  }
+
+  async function descargarZip() {
+    await guardarYa();
+    toast('Armando ZIP…');
+    const zip = new JSZip();
+    const base = Meca.nombreCarpetaCliente(actual) + '/' + Meca.nombreCarpetaTrabajo(actual) + '/';
+    for (const a of await Meca.archivosTrabajo(actual)) zip.file(base + [...a.ruta, a.nombre].join('/'), a.blob);
+    const blob = await zip.generateAsync({ type: 'blob' });
+    const nombre = Meca.nombreCarpetaTrabajo(actual) + '.zip';
+    const file = new File([blob], nombre, { type: 'application/zip' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file], title: nombre }); return; } catch (e) { if (e.name === 'AbortError') return; }
+    }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nombre; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }
+
+  // ---------- SINCRONIZACIÓN ----------
+  async function enviarUno(id) {
+    if (subiendo) return;
+    subiendo = true;
+    const prog = m => { const p = $('#prog'); if (p) p.textContent = m; };
+    try {
+      await guardarYa();
+      const t = await Meca.store.get(id);
+      const archivos = await Meca.archivosTrabajo(t);
+      const ruta = await MecaGraph.subirTrabajo(t, archivos, prog);
+      t.estado = 'enviado'; t.enviadoEn = new Date().toISOString(); t.rutaOneDrive = ruta; t.error = null;
+      await Meca.store.put(t);
+      if (actual && actual.uid === id) actual = t;
+      const cli = Meca.nombreCarpetaCliente(t);
+      if (!clientes.includes(cli)) { clientes.push(cli); Meca.store.kvSet('clientes', clientes); }
+      toast(`✓ ${t.codigo} enviado a OneDrive`, 3500);
+      return true;
+    } catch (e) {
+      console.error(e);
+      const t = await Meca.store.get(id);
+      t.error = e.message; await Meca.store.put(t);
+      if (actual && actual.uid === id) actual.error = e.message;
+      toast(e instanceof MecaGraph.NecesitaLogin ? e.message : 'No se pudo enviar: ' + e.message, 5000);
+      if (e instanceof MecaGraph.NecesitaLogin) { cuenta = null; pintarRed(); }
+      return false;
+    } finally {
+      subiendo = false;
+      if (actual) vistaTrabajo(); else vistaLista();
+    }
+  }
+  async function sincronizar(silencioso) {
+    if (!navigator.onLine || !cuenta || subiendo) return;
+    const pend = (await Meca.store.all()).filter(t => t.estado === 'listo');
+    if (!pend.length) { if (!silencioso) toast('No hay trabajos pendientes'); return; }
+    for (const t of pend) { if (!(await enviarUno(t.uid))) break; }
+  }
+  async function actualizarClientes() {
+    if (!navigator.onLine || !cuenta) return;
+    try {
+      clientes = await MecaGraph.listarClientes();
+      await Meca.store.kvSet('clientes', clientes);
+    } catch (e) {
+      console.warn(e);
+      if (e instanceof MecaGraph.NecesitaLogin) { cuenta = null; pintarRed(); }
+      else toast('No se pudo leer la carpeta Cosechadoras: ' + e.message, 6000);
+    }
+  }
+
+  // ---------- arranque ----------
+  $('#btnVolver').onclick = vistaLista;
+  (async () => {
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+    clientes = (await Meca.store.kvGet('clientes')) || [];
+    pintarRed();
+    await vistaLista();
+    cuenta = await MecaGraph.init();
+    pintarRed();
+    if (!actual) await vistaLista();
+    await actualizarClientes();
+    sincronizar(true);
+  })();
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(e => console.warn('SW', e));
+  // test hooks
+  window.__app = { vistaLista, abrir };
+})();
