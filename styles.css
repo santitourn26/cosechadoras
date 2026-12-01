@@ -78,3 +78,9 @@ body{background:var(--fondo) url(icons/ondas.jpg) center bottom/100% auto no-rep
 .pie-marca{text-align:center;color:var(--gris);font-size:12px;margin-top:18px;letter-spacing:.08em}
 .grid3 label.f,.grid2 label.f{display:flex;flex-direction:column}
 .grid3 label.f>input,.grid2 label.f>input,.grid2 label.f>select{margin-top:auto}
+.totales{background:#eef3fa;border-radius:9px;padding:8px 11px;margin:2px 0 10px;font-size:14px}
+.totales div{display:flex;justify-content:space-between;gap:8px;padding:2px 0}
+.totales div+div{border-top:1px solid #d5dfee;margin-top:3px;padding-top:5px}
+.totales b{color:var(--oscuro);white-space:nowrap}
+.tag{font-size:11px;font-weight:700;background:#e6ebf4;color:var(--azul);border-radius:99px;padding:2px 8px;vertical-align:2px;text-transform:uppercase;letter-spacing:.04em}
+.tag.fin{background:var(--azul);color:#fff}

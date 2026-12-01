@@ -62,12 +62,21 @@
       }).join('')}
       <button class="btn fab" id="btnNuevo">+ Nuevo trabajo</button>
       <p class="muted" style="text-align:center">Los datos quedan guardados en este teléfono hasta que se envían.</p>
-      <p class="pie-marca">MECATECH · SABER MULTIPLICA</p>`;
+      <p class="pie-marca">MECATECH · SABER MULTIPLICA<br><span id="ver"></span></p>`;
+    mostrarVersion();
     V.querySelectorAll('.trabajo').forEach(el => (el.onclick = () => abrir(el.dataset.uid)));
     $('#btnNuevo').onclick = nuevo;
     const bl = $('#btnLogin'); if (bl) bl.onclick = () => MecaGraph.login();
     const bs = $('#btnSync'); if (bs) bs.onclick = () => sincronizar(false);
   }
+
+  // La versión sale del service worker (sw.js, VERSION = 'cos-vN'): un solo lugar para cambiarla
+  async function mostrarVersion() {
+    let v = '';
+    try { v = ((await caches.keys()).filter(k => /^cos-v\d+$/.test(k)).sort().pop() || '').replace('cos-', ''); } catch (_) {}
+    const el = document.getElementById('ver'); if (el && v) el.textContent = 'Versión ' + v;
+  }
+  if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('controllerchange', () => setTimeout(mostrarVersion, 500));
 
   async function nuevo() {
     const ult = (await Meca.store.kvGet('ultimo_tecnico')) || (cuenta && cuenta.name) || '';
@@ -84,6 +93,16 @@
     if (prev) { REG.forEach(([k]) => (m[k] = prev[k])); m.conf_concavos = prev.conf_concavos || ''; }
     return m;
   };
+
+  const nn = v => { const x = String(v == null ? '' : v).trim().replace(',', '.'); return /^-?\d+(\.\d+)?$/.test(x) ? parseFloat(x) : null; };
+  const fmt = x => (Math.round(x * 10) / 10).toLocaleString('es-AR');
+  function totalesHtml(m) {
+    const cab = nn(m.cabezal), col = nn(m.cola), pre = nn(m.precosecha);
+    if (cab === null || col === null) return '<span class="muted">Pérdida total: cargá cabezal y cola</span>';
+    const cos = cab + col;
+    return `<div><span>Pérdida cosechadora (cabezal + cola)</span><b>${fmt(cos)} kg/ha</b></div>` +
+      `<div><span>Pérdida total ${pre !== null ? '(+ precosecha)' : '(precosecha despreciable)'}</span><b>${fmt(cos + (pre || 0))} kg/ha</b></div>`;
+  }
 
   async function abrir(id) {
     actual = await Meca.store.get(id);
@@ -149,14 +168,12 @@
       </div>`;
     if (tab === 'mediciones') {
       const gir = actual.cultivo === 'Girasol';
-      h += `<div class="card"><h2>Pérdidas de precosecha</h2>
-        ${campo('precosecha_gral', 'Precosecha del lote (kg/ha)', { ph: 'Número o "Despreciables"', ayuda: 'Vale para todas las mediciones. Si cambia en alguna, cargala en esa medición.' })}
-      </div>
-      <p class="muted">Cada medición arranca con las regulaciones y los cóncavos de la anterior: cambiá sólo lo que ajustaste.</p>`;
+      h += `<p class="muted">Cada medición arranca con las regulaciones y los cóncavos de la anterior: cambiá sólo lo que ajustaste. Marcá <b>Final</b> en la medición con la regulación final (si no marcás ninguna, se toma la última).</p>`;
       actual.mediciones.forEach((m, i) => {
         h += `<div class="card med ${m.excluir ? 'excl' : ''}" data-i="${i}">
-          <div class="cab"><h3>Medición ${i + 1}</h3>
+          <div class="cab"><h3>Medición ${i + 1}${i === 0 ? ' <span class="tag">inicial</span>' : ''}${actual.med_final == i + 1 ? ' <span class="tag fin">final</span>' : ''}</h3>
             <div class="row" style="flex:none;gap:6px">
+              <label class="chk"><input type="checkbox" data-final="${i}" ${actual.med_final == i + 1 ? 'checked' : ''}> Final</label>
               <label class="chk"><input type="checkbox" data-m="excluir" ${m.excluir ? 'checked' : ''}> No incluir</label>
               <button class="btn peligro chico" data-borrar="${i}" aria-label="Borrar">✕</button></div></div>
           <div class="sub">Regulaciones</div>
@@ -165,6 +182,7 @@
           <div class="sub">Pérdidas</div>
           <div class="grid3">${PERD.map(([k, n]) => `<label class="f"><span>${n}</span><input data-m="${k}" value="${esc(m[k])}" inputmode="decimal"></label>`).join('')}
           ${gir ? `<label class="f"><span>Cuerpos ext. (%)</span><input data-m="ce" value="${esc(m.ce)}" inputmode="decimal"></label>` : ''}</div>
+          <div class="totales" data-tot="${i}">${totalesHtml(m)}</div>
           <label class="f"><span>Observaciones de esta medición</span><input data-m="obs" value="${esc(m.obs)}" placeholder="Ej.: se cerró la apertura, hum 14"></label>
         </div>`;
       });
@@ -188,7 +206,7 @@
         ${campo('obs_planilla', 'Notas generales de la planilla', { tipo: 'area', ph: 'Notas sueltas del lote, del operario…' })}
       </div>
       <div class="card"><h2>Opcional (se puede completar en la oficina)</h2>
-        <div class="grid3">${campo('med_inicial', 'Med. inicial', { num: 1, ph: '1ª' })}${campo('med_final', 'Med. final', { num: 1, ph: 'última' })}${campo('med_incluir', 'Incluir', { ph: 'ej. 2-5' })}</div>
+        <div class="grid2">${campo('med_inicial', 'Medición inicial (si no es la 1)', { num: 1, ph: '1' })}${campo('med_incluir', 'Mediciones a incluir', { ph: 'ej. 2-5' })}</div>
         <div class="grid2">${campo('precio', 'Precio (USD/t)', { num: 1 })}${campo('precio_texto', 'Texto del precio', { ph: 'Pizarra Rosario del día…' })}</div>
       </div>`;
     if (tab === 'enviar') h += vistaEnviar();
@@ -247,12 +265,20 @@
       card.querySelectorAll('[data-m]').forEach(el => el.addEventListener(el.type === 'checkbox' ? 'change' : 'input', () => {
         actual.mediciones[i][el.dataset.m] = el.type === 'checkbox' ? el.checked : el.value;
         if (el.type === 'checkbox') card.classList.toggle('excl', el.checked);
+        if (['cabezal', 'cola', 'precosecha'].includes(el.dataset.m)) card.querySelector('[data-tot]').innerHTML = totalesHtml(actual.mediciones[i]);
         guardarPronto();
       }));
     });
+    V.querySelectorAll('[data-final]').forEach(el => (el.onchange = () => {
+      actual.med_final = el.checked ? String(+el.dataset.final + 1) : '';
+      guardarPronto(); vistaTrabajo();
+    }));
     V.querySelectorAll('[data-borrar]').forEach(b => (b.onclick = () => {
       if (!confirm('¿Borrar la medición ' + (+b.dataset.borrar + 1) + '?')) return;
-      actual.mediciones.splice(+b.dataset.borrar, 1); guardarPronto(); vistaTrabajo();
+      const k = +b.dataset.borrar + 1, f = +actual.med_final || 0;
+      actual.mediciones.splice(k - 1, 1);
+      if (f === k) actual.med_final = ''; else if (f > k) actual.med_final = String(f - 1);
+      guardarPronto(); vistaTrabajo();
     }));
     const am = $('#btnAddMed');
     if (am) am.onclick = () => { actual.mediciones.push(nuevaMed(actual.mediciones[actual.mediciones.length - 1])); guardarPronto(); vistaTrabajo(); setTimeout(() => scrollTo(0, document.body.scrollHeight), 50); };

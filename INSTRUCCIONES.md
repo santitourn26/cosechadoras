@@ -67,5 +67,6 @@ Hacelo con señal y sólo la primera vez.
 - **Respaldo:** en cada trabajo, el botón **Descargar ZIP** arma la misma carpeta para subirla a mano.
 - **Reenviar después de corregir:** *Reabrir* permite corregir un trabajo ya enviado. Al reenviarlo se reemplazan los dos Excel y las fotos en OneDrive.
 - La app no crea `km.docx` ni registra el trabajo en el Excel de Servicios: eso sigue como hasta ahora.
+- **Versión:** al pie de la pantalla principal se ve la versión (por ejemplo, *Versión v4*). Si alguien no ve un cambio, pedile que se fije ese número y, si es el viejo, que cierre la app y la vuelva a abrir con señal.
 - **Actualizar la app:** subí los archivos nuevos a GitHub. Si cambiás otra cosa además de `config.js`, cambiá también `VERSION` en `sw.js` (por ejemplo `cos-v2`). Los celulares toman la versión nueva la próxima vez que abren la app con señal.
 - La foto se achica a 2400 px para que suba rápido desde el campo. Alcanza de sobra para el informe.
