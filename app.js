@@ -160,20 +160,39 @@
     return `<label class="f${req}"><span>${esc(etq)}</span>${inp}${o.ayuda ? `<span class="muted" style="margin-top:3px">${o.ayuda}</span>` : ''}</label>`;
   }
 
+  let buscandoSub = '';
   function campoSubcarpeta() {
     const real = Meca.nombreCarpetaCliente(actual);
+    if (!actual.cliente_carpeta) return '';
+    const conocido = Object.prototype.hasOwnProperty.call(arbol, real);
     const ops = arbol[real] || [];
     const v = actual.subcarpeta || '';
     const anio = String(new Date().getFullYear());
-    if (!ops.length && !v) return actual.cliente_carpeta && clientes.includes(real)
-      ? '<p class="muted" style="margin:-4px 0 10px">Este cliente no tiene subcarpetas: el trabajo va directo en su carpeta.</p>' : '';
+    const refrescar = navigator.onLine && cuenta ? ' <a href="#" id="lnkSub" style="font-size:12px">↻ actualizar</a>' : '';
+    if (buscandoSub === real) return '<p class="muted" style="margin:-4px 0 10px">Buscando las subcarpetas del cliente…</p>';
+    if (!ops.length && !v) {
+      if (!clientes.includes(real)) return '';  // cliente nuevo
+      return `<p class="muted" style="margin:-4px 0 10px">${conocido ? 'Este cliente no tiene subcarpetas: el trabajo va directo en su carpeta.' : 'Todavía no se leyeron las subcarpetas de este cliente (hace falta señal).'}${refrescar}</p>`;
+    }
     const otra = v && !ops.includes(v);
-    return `<label class="f"><span>Carpeta dentro del cliente</span>
+    return `<label class="f"><span>Carpeta dentro del cliente${refrescar}</span>
       <select id="selSub"><option value="">Directo en la carpeta del cliente</option>
       ${ops.map(o => `<option value="${esc(o)}" ${o === v ? 'selected' : ''}>${esc(o.replace(/\//g, ' › '))}${o.split('/').pop() === anio ? '  ★' : ''}</option>`).join('')}
       <option value="__otra" ${otra ? 'selected' : ''}>Otra (escribirla)…</option></select>
       ${otra ? `<input id="inSub" value="${esc(v)}" placeholder="Ej.: Martin/2026" style="margin-top:6px">` : ''}
       <span class="muted" style="margin-top:3px">Responsable o año donde se guarda (★ = año actual). Si no existe, se crea.</span></label>`;
+  }
+  // Lee en el momento las subcarpetas del cliente elegido (si hay señal)
+  async function buscarSub(forzar) {
+    const real = Meca.nombreCarpetaCliente(actual);
+    if (!real || !clientes.includes(real) || !navigator.onLine || !cuenta) return;
+    if (buscandoSub === real || (!forzar && Object.prototype.hasOwnProperty.call(arbol, real))) return;
+    buscandoSub = real; pintarSub();
+    try {
+      const r = await MecaGraph.subcarpetasCliente(real);
+      if (r) { arbol[real] = r; await Meca.store.kvSet('arbol', arbol); }
+    } catch (e) { console.warn(e); toast('No se pudieron leer las subcarpetas: ' + e.message, 5000); }
+    buscandoSub = ''; if (actual && Meca.nombreCarpetaCliente(actual) === real) pintarSub();
   }
 
   function vistaTrabajo() {
@@ -329,6 +348,8 @@
       guardarPronto(); pintarSub();
       if (ss.value === '__otra') { const i = $('#inSub'); if (i) { i.value = i.value.trim(); i.focus(); } }
     };
+    const ls = $('#lnkSub');
+    if (ls) ls.onclick = ev => { ev.preventDefault(); buscarSub(true); };
     const is = $('#inSub');
     if (is) is.oninput = () => { actual.subcarpeta = is.value.replace(/\\/g, '/'); guardarPronto(); };
   }
@@ -365,9 +386,10 @@
       if (real === realPintado) return;          // mismo cliente: no tocar la subcarpeta
       realPintado = real;
       actual.subcarpeta = '';
-      guardarPronto(); pintarSub();
+      guardarPronto(); pintarSub(); buscarSub();
     });
     enlazarSub();
+    if (tab === 'trabajo') buscarSub();
     V.querySelectorAll('.med').forEach(card => {
       const i = +card.dataset.i;
       card.querySelectorAll('[data-m]').forEach(el => el.addEventListener(el.type === 'checkbox' ? 'change' : 'input', () => {
@@ -496,7 +518,7 @@
       const ult = (await Meca.store.kvGet('arbol_fecha')) || 0;
       if (Date.now() - ult > 6 * 3600e3 || !Object.keys(arbol).length) {
         MecaGraph.arbolClientes().then(async a => {
-          arbol = a; await Meca.store.kvSet('arbol', a); await Meca.store.kvSet('arbol_fecha', Date.now());
+          arbol = Object.assign({}, arbol, a); await Meca.store.kvSet('arbol', a); await Meca.store.kvSet('arbol_fecha', Date.now());
           if (actual && tab === 'trabajo' && document.activeElement?.tagName !== 'INPUT') vistaTrabajo();
         }).catch(e => console.warn('arbol', e));
       }

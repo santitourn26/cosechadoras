@@ -100,24 +100,34 @@
   // Subcarpetas "de organización" de cada cliente (responsables, años…), hasta 2 niveles.
   // No incluye carpetas de trabajos (C26-…, 24-65…) ni de fotos.
   const esTrabajo = n => /^[A-Z]{1,3}\d{2}[-.]/i.test(n) || /^\d{2}-\d/.test(n) || /^fotos?\b/i.test(n);
-  async function arbolClientes() {
+  async function rutasDe(id) {
+    const rutas = [];
+    const n1 = (await listarCarpetas(id)).filter(x => !esTrabajo(x.nombre));
+    for (const a of n1) {
+      rutas.push(a.nombre);
+      const n2 = (await listarCarpetas(a.id)).filter(x => !esTrabajo(x.nombre));
+      n2.forEach(b => rutas.push(a.nombre + '/' + b.nombre));
+    }
+    return rutas.sort((a, b) => a.localeCompare(b, 'es', { numeric: true }));
+  }
+  // Subcarpetas de UN cliente (rápido, al elegirlo). [] si no tiene; null si la carpeta todavía no existe.
+  async function subcarpetasCliente(nombre) {
     const r = await carpetaRaiz();
+    try {
+      const it = await api('GET', `/drives/${r.driveId}/items/${r.id}:/${enc(nombre)}`);
+      return await rutasDe(it.id);
+    } catch (e) { if (e.status === 404) return null; throw e; }
+  }
+  // Todas (en segundo plano, para tenerlas sin señal). progreso(hechos, total)
+  async function arbolClientes(progreso = () => {}) {
     const cli = (await listarCarpetas()).filter(x => !x.nombre.startsWith('_'));
     const out = {};
-    let i = 0;
+    let i = 0, hechos = 0;
     async function worker() {
       while (i < cli.length) {
         const c = cli[i++];
-        const rutas = [];
-        try {
-          const n1 = (await listarCarpetas(c.id)).filter(x => !esTrabajo(x.nombre));
-          for (const a of n1) {
-            rutas.push(a.nombre);
-            const n2 = (await listarCarpetas(a.id)).filter(x => !esTrabajo(x.nombre));
-            n2.forEach(b => rutas.push(a.nombre + '/' + b.nombre));
-          }
-        } catch (e) { console.warn('subcarpetas', c.nombre, e); }
-        if (rutas.length) out[c.nombre] = rutas.sort((a, b) => a.localeCompare(b, 'es', { numeric: true }));
+        try { out[c.nombre] = await rutasDe(c.id); } catch (e) { console.warn('subcarpetas', c.nombre, e); }
+        progreso(++hechos, cli.length);
       }
     }
     await Promise.all([worker(), worker(), worker(), worker()]);
@@ -183,5 +193,5 @@
     return [r.nombre, cli, ...Meca.subcarpetas(t), trab].join('/');
   }
 
-  window.MecaGraph = { init, configurado, cuenta, login, logout, listarClientes, arbolClientes, subirTrabajo, NecesitaLogin, carpetaRaiz };
+  window.MecaGraph = { init, configurado, cuenta, login, logout, listarClientes, arbolClientes, subcarpetasCliente, subirTrabajo, NecesitaLogin, carpetaRaiz };
 })();
