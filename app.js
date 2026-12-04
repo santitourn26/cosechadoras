@@ -15,6 +15,7 @@
   let actual = null;   // trabajo abierto
   let tab = 'trabajo';
   let clientes = [];
+  let arbol = {};   // { 'Cosechadora Vireyes Agropecuaria': ['Nougues (Pehuajofe)', 'Nougues (Pehuajofe)/2026', …] }
   let cuenta = null;
   let subiendo = false;
 
@@ -58,7 +59,7 @@
         const est = t.error && t.estado === 'listo' ? ['error', 'Error al enviar'] : t.estado === 'enviado' ? ['enviado', 'Enviado'] : t.estado === 'listo' ? ['listo', 'Pendiente de envío'] : ['borrador', 'Borrador'];
         return `<div class="card trabajo" data-uid="${t.uid}">
           <div class="info"><div class="t1">${esc(t.codigo || 'Sin ID')} · ${esc(Meca.maquina(t) || 'Sin máquina')}</div>
-          <div class="muted">${esc(Meca.sinPrefijo(Meca.nombreCarpetaCliente(t)) || 'Sin cliente')} · ${esc(t.cultivo || '')} · ${(t.mediciones || []).length} med. · ${(t.fotos || []).length} fotos</div></div>
+          <div class="muted">${esc(Meca.sinPrefijo(Meca.nombreCarpetaCliente(t)) || 'Sin cliente')}${t.subcarpeta && t.subcarpeta.trim() ? ' › ' + esc(t.subcarpeta.trim().replace(/\//g, ' › ')) : ''} · ${esc(t.cultivo || '')} · ${(t.mediciones || []).length} med. · ${(t.fotos || []).length} fotos</div></div>
           <span class="estado ${est[0]}">${est[1]}</span>
           ${t.estado !== 'listo' ? `<button class="btn peligro chico" data-borrart="${t.uid}" aria-label="Borrar" title="Borrar">🗑</button>` : ''}</div>`;
       }).join('')}
@@ -159,6 +160,22 @@
     return `<label class="f${req}"><span>${esc(etq)}</span>${inp}${o.ayuda ? `<span class="muted" style="margin-top:3px">${o.ayuda}</span>` : ''}</label>`;
   }
 
+  function campoSubcarpeta() {
+    const real = Meca.nombreCarpetaCliente(actual);
+    const ops = arbol[real] || [];
+    const v = actual.subcarpeta || '';
+    const anio = String(new Date().getFullYear());
+    if (!ops.length && !v) return actual.cliente_carpeta && clientes.includes(real)
+      ? '<p class="muted" style="margin:-4px 0 10px">Este cliente no tiene subcarpetas: el trabajo va directo en su carpeta.</p>' : '';
+    const otra = v && !ops.includes(v);
+    return `<label class="f"><span>Carpeta dentro del cliente</span>
+      <select id="selSub"><option value="">Directo en la carpeta del cliente</option>
+      ${ops.map(o => `<option value="${esc(o)}" ${o === v ? 'selected' : ''}>${esc(o.replace(/\//g, ' › '))}${o.split('/').pop() === anio ? '  ★' : ''}</option>`).join('')}
+      <option value="__otra" ${otra ? 'selected' : ''}>Otra (escribirla)…</option></select>
+      ${otra ? `<input id="inSub" value="${esc(v)}" placeholder="Ej.: Martin/2026" style="margin-top:6px">` : ''}
+      <span class="muted" style="margin-top:3px">Responsable o año donde se guarda (★ = año actual). Si no existe, se crea.</span></label>`;
+  }
+
   function vistaTrabajo() {
     $('#subtitulo').textContent = actual.codigo && actual.codigo.length > 4 ? actual.codigo : 'Nuevo trabajo';
     const bloqueado = actual.estado === 'enviado';
@@ -176,6 +193,7 @@
         <div class="grid2">${campo('codigo', 'ID del trabajo', { req: 1, ph: 'C26-123', upper: 1 })}${campo('fecha', 'Fecha', { req: 1, tipo: 'date' })}</div>
         ${campo('cliente_carpeta', 'Cliente', { req: 1, list: 'dlClientes', ph: 'Elegí o escribí uno nuevo', ayuda: clientes.length ? `Elegí de la lista (${clientes.length} clientes). Si es nuevo, escribí "Apellido - Razón social" y se crea la carpeta.` : 'Iniciá sesión con señal para traer la lista de clientes.' })}
         <datalist id="dlClientes">${clientes.map(c => `<option value="${esc(Meca.sinPrefijo(c))}">`).join('')}</datalist>
+        <div id="subWrap">${campoSubcarpeta()}</div>
         ${campo('razon_social', 'Razón social (portada del informe)', { ph: 'Ej.: El Mallín SA' })}
         ${campo('productor', 'Productor')}
         <div class="grid2">${campo('tecnico', 'Técnico', { req: 1 })}${campo('lugar', 'Lugar / ubicación', { ph: 'Ej.: Tandil' })}</div>
@@ -256,12 +274,14 @@
     const fotos = Meca.nombresFotos(actual.fotos);
     let h = `<div class="card"><h2>Se va a crear en OneDrive</h2>
       <div class="muted">Cosechadoras /</div><div><b>${esc(cli || '¿cliente?')}</b> ${nuevoCli ? '<span class="warn">(cliente nuevo: se crea la carpeta)</span>' : ''}</div>
-      <div style="padding-left:14px">/ <b>${esc(trab)}</b>
-        <ul class="lista"><li>Datos informe.xlsx</li><li>${esc(Meca.nombrePlanilla(actual))}</li>
+      ${Meca.subcarpetas(actual).map((sc, k) => `<div style="padding-left:${(k + 1) * 14}px">/ <b>${esc(sc)}</b></div>`).join('')}
+      <div style="padding-left:${(Meca.subcarpetas(actual).length + 1) * 14}px">/ <b>${esc(trab)}</b>
+        <ul class="lista"><li>Datos informe.xlsx</li><li>${esc(Meca.nombrePlanilla(actual))}</li>${MecaKm.tramosValidos(actual).length ? '<li>km.docx</li>' : ''}
         <li>${esc(Meca.nombreCarpetaFotos(actual))} / ${fotos.length} fotos${fotos.length ? ': ' + fotos.map(x => esc(x.nombre)).join(', ') : ''}</li></ul></div></div>`;
     if (err.length) h += `<div class="card"><h2 class="err">Falta completar</h2><ul class="lista err">${err.map(e => `<li>${esc(e)}</li>`).join('')}</ul></div>`;
     if (av.length) h += `<div class="card"><h2 class="warn">Revisar (no impide enviar)</h2><ul class="lista warn">${av.map(e => `<li>${esc(e)}</li>`).join('')}</ul></div>`;
     if (actual.error) h += `<div class="card"><b class="err">Último intento de envío falló:</b> <span class="muted">${esc(actual.error)}</span></div>`;
+    h += cardKm();
     h += `<div class="card">`;
     if (actual.estado === 'enviado') {
       h += `<p class="okc"><b>Enviado</b> el ${new Date(actual.enviadoEn).toLocaleString('es-AR')}</p><p class="muted">${esc(actual.rutaOneDrive || '')}</p>
@@ -281,6 +301,38 @@
     return h;
   }
 
+  function cardKm() {
+    const km = actual.km || (actual.km = { tramos: [{ recorrido: '', km: '' }] });
+    const dis = actual.estado === 'enviado' ? 'disabled' : '';
+    const tot = MecaKm.totalKm(actual);
+    return `<div class="card" id="cardKm"><h2>Kilómetros recorridos</h2>
+      <p class="muted" style="margin-top:-4px">Se guarda en <b>km.docx</b> dentro de la carpeta del trabajo, para facturar.</p>
+      ${km.tramos.map((x, i) => `<div class="row tramo" data-tr="${i}" style="gap:8px;align-items:flex-end">
+          <label class="f" style="flex:1 1 auto"><span>Origen – destino</span><input data-tk="recorrido" value="${esc(x.recorrido || '')}" placeholder="Ej.: Tandil – Campo La Esperanza" ${dis}></label>
+          <label class="f" style="flex:0 0 22%"><span>Km</span><input data-tk="km" value="${esc(x.km || '')}" inputmode="decimal" placeholder="0" ${dis}></label>
+          ${km.tramos.length > 1 && !dis ? `<button class="btn peligro chico" data-borrtr="${i}" style="flex:none;margin-bottom:10px">✕</button>` : ''}
+        </div>`).join('')}
+      ${dis ? '' : '<button class="btn sec full" id="btnAddTr">+ Agregar recorrido</button>'}
+      <label class="f" style="margin-top:10px"><span>Observaciones</span><textarea data-km="notas" placeholder="Ej.: km compartidos con C26-301; volvimos a buscar un repuesto" ${dis}>${esc(km.notas || '')}</textarea></label>
+      <div class="totales"><div><span>KM TOTALES</span><b id="kmTot">${(Math.round(tot * 10) / 10).toLocaleString('es-AR')} km</b></div></div>
+    </div>`;
+  }
+
+  // Sólo redibuja el selector de subcarpeta (sin tocar el resto del formulario ni el foco)
+  function pintarSub() { const w = $('#subWrap'); if (w) { w.innerHTML = campoSubcarpeta(); enlazarSub(); } }
+  function enlazarSub() {
+    const ss = $('#selSub');
+    if (ss) ss.onchange = () => {
+      const ops = arbol[Meca.nombreCarpetaCliente(actual)] || [];
+      if (ss.value === '__otra') actual.subcarpeta = actual.subcarpeta && !ops.includes(actual.subcarpeta) ? actual.subcarpeta : ' ';
+      else actual.subcarpeta = ss.value;
+      guardarPronto(); pintarSub();
+      if (ss.value === '__otra') { const i = $('#inSub'); if (i) { i.value = i.value.trim(); i.focus(); } }
+    };
+    const is = $('#inSub');
+    if (is) is.oninput = () => { actual.subcarpeta = is.value.replace(/\\/g, '/'); guardarPronto(); };
+  }
+
   function enlazarEditor() {
     V.querySelectorAll('[data-tab]').forEach(b => (b.onclick = async () => { await guardarYa(); tab = b.dataset.tab; vistaTrabajo(); scrollTo(0, 0); }));
     V.querySelectorAll('[data-k]').forEach(el => {
@@ -294,6 +346,28 @@
         if (el.dataset.k === 'cultivo') vistaTrabajo();
       });
     });
+    // km
+    V.querySelectorAll('[data-km]').forEach(el => (el.oninput = () => { actual.km[el.dataset.km] = el.value; guardarPronto(); }));
+    V.querySelectorAll('.tramo').forEach(d => {
+      const i = +d.dataset.tr;
+      d.querySelectorAll('[data-tk]').forEach(el => (el.oninput = () => {
+        actual.km.tramos[i][el.dataset.tk] = el.value; guardarPronto();
+        const tt = $('#kmTot'); if (tt) tt.textContent = (Math.round(MecaKm.totalKm(actual) * 10) / 10).toLocaleString('es-AR') + ' km';
+      }));
+    });
+    V.querySelectorAll('[data-borrtr]').forEach(b => (b.onclick = () => { actual.km.tramos.splice(+b.dataset.borrtr, 1); guardarPronto(); vistaTrabajo(); }));
+    const at = $('#btnAddTr');
+    if (at) at.onclick = () => { actual.km.tramos.push({ recorrido: '', km: '' }); guardarPronto(); vistaTrabajo(); };
+    const ic = V.querySelector('[data-k=cliente_carpeta]');
+    let realPintado = Meca.nombreCarpetaCliente(actual);
+    if (ic) ic.addEventListener('change', () => {
+      const real = Meca.nombreCarpetaCliente(actual);
+      if (real === realPintado) return;          // mismo cliente: no tocar la subcarpeta
+      realPintado = real;
+      actual.subcarpeta = '';
+      guardarPronto(); pintarSub();
+    });
+    enlazarSub();
     V.querySelectorAll('.med').forEach(card => {
       const i = +card.dataset.i;
       card.querySelectorAll('[data-m]').forEach(el => el.addEventListener(el.type === 'checkbox' ? 'change' : 'input', () => {
@@ -366,7 +440,7 @@
     await guardarYa();
     toast('Armando ZIP…');
     const zip = new JSZip();
-    const base = Meca.nombreCarpetaCliente(actual) + '/' + Meca.nombreCarpetaTrabajo(actual) + '/';
+    const base = [Meca.nombreCarpetaCliente(actual), ...Meca.subcarpetas(actual), Meca.nombreCarpetaTrabajo(actual)].join('/') + '/';
     for (const a of await Meca.archivosTrabajo(actual)) zip.file(base + [...a.ruta, a.nombre].join('/'), a.blob);
     const blob = await zip.generateAsync({ type: 'blob' });
     const nombre = Meca.nombreCarpetaTrabajo(actual) + '.zip';
@@ -419,6 +493,13 @@
     try {
       clientes = await MecaGraph.listarClientes(); Meca.setClientes(clientes);
       await Meca.store.kvSet('clientes', clientes);
+      const ult = (await Meca.store.kvGet('arbol_fecha')) || 0;
+      if (Date.now() - ult > 6 * 3600e3 || !Object.keys(arbol).length) {
+        MecaGraph.arbolClientes().then(async a => {
+          arbol = a; await Meca.store.kvSet('arbol', a); await Meca.store.kvSet('arbol_fecha', Date.now());
+          if (actual && tab === 'trabajo' && document.activeElement?.tagName !== 'INPUT') vistaTrabajo();
+        }).catch(e => console.warn('arbol', e));
+      }
     } catch (e) {
       console.warn(e);
       if (e instanceof MecaGraph.NecesitaLogin) { cuenta = null; pintarRed(); }
@@ -431,6 +512,7 @@
   (async () => {
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     clientes = (await Meca.store.kvGet('clientes')) || []; Meca.setClientes(clientes);
+    arbol = (await Meca.store.kvGet('arbol')) || {};
     pintarRed();
     await vistaLista();
     cuenta = await MecaGraph.init();

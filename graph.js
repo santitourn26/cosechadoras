@@ -97,6 +97,33 @@
     }
     return out;
   }
+  // Subcarpetas "de organización" de cada cliente (responsables, años…), hasta 2 niveles.
+  // No incluye carpetas de trabajos (C26-…, 24-65…) ni de fotos.
+  const esTrabajo = n => /^[A-Z]{1,3}\d{2}[-.]/i.test(n) || /^\d{2}-\d/.test(n) || /^fotos?\b/i.test(n);
+  async function arbolClientes() {
+    const r = await carpetaRaiz();
+    const cli = (await listarCarpetas()).filter(x => !x.nombre.startsWith('_'));
+    const out = {};
+    let i = 0;
+    async function worker() {
+      while (i < cli.length) {
+        const c = cli[i++];
+        const rutas = [];
+        try {
+          const n1 = (await listarCarpetas(c.id)).filter(x => !esTrabajo(x.nombre));
+          for (const a of n1) {
+            rutas.push(a.nombre);
+            const n2 = (await listarCarpetas(a.id)).filter(x => !esTrabajo(x.nombre));
+            n2.forEach(b => rutas.push(a.nombre + '/' + b.nombre));
+          }
+        } catch (e) { console.warn('subcarpetas', c.nombre, e); }
+        if (rutas.length) out[c.nombre] = rutas.sort((a, b) => a.localeCompare(b, 'es', { numeric: true }));
+      }
+    }
+    await Promise.all([worker(), worker(), worker(), worker()]);
+    return out;
+  }
+
   const listarClientes = async () => (await listarCarpetas()).map(x => x.nombre).filter(n => !n.startsWith('_')).sort((a, b) => a.localeCompare(b, 'es'));
 
   // Crea la subcarpeta si no existe; devuelve su id
@@ -137,7 +164,8 @@
     const cli = Meca.nombreCarpetaCliente(t);
     const trab = Meca.nombreCarpetaTrabajo(t);
     progreso('Carpeta del cliente…');
-    const idCli = await carpeta(r.id, cli);
+    let idCli = await carpeta(r.id, cli);
+    for (const sub of Meca.subcarpetas(t)) { progreso('Carpeta ' + sub + '…'); idCli = await carpeta(idCli, sub); }
     const idTrab = await carpeta(idCli, trab);
     const ids = { '': idTrab };
     let i = 0;
@@ -152,8 +180,8 @@
       progreso(`Subiendo ${i}/${archivos.length}: ${a.nombre}`);
       await subir(ids[clave], a.nombre, a.blob);
     }
-    return `${r.nombre}/${cli}/${trab}`;
+    return [r.nombre, cli, ...Meca.subcarpetas(t), trab].join('/');
   }
 
-  window.MecaGraph = { init, configurado, cuenta, login, logout, listarClientes, subirTrabajo, NecesitaLogin, carpetaRaiz };
+  window.MecaGraph = { init, configurado, cuenta, login, logout, listarClientes, arbolClientes, subirTrabajo, NecesitaLogin, carpetaRaiz };
 })();

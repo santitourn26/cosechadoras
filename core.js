@@ -64,6 +64,13 @@
     if (hit) return hit;
     return limpio(pref + sinPrefijo(c));
   }
+  // Subcarpeta dentro del cliente (ej. "Nougues (Pehuajofe)/2026") -> ['Nougues (Pehuajofe)', '2026']
+  function subcarpetas(t) {
+    return String(t.subcarpeta || '').split('/').map(limpio).filter(Boolean);
+  }
+  function rutaCompleta(t) {
+    return [nombreCarpetaCliente(t), ...subcarpetas(t), nombreCarpetaTrabajo(t)].join(' / ');
+  }
   function nombreCarpetaFotos(t) {
     return limpio('Fotos - Ubicación' + (t.lugar ? ' ' + t.lugar : ''));
   }
@@ -106,6 +113,7 @@
     const xl = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
     out.push({ ruta: [], nombre: 'Datos informe.xlsx', blob: new Blob([await MecaExcel.datosInforme(t)], { type: xl }) });
     out.push({ ruta: [], nombre: nombrePlanilla(t), blob: new Blob([await MecaExcel.planilla(t)], { type: xl }) });
+    if (window.MecaKm && MecaKm.tramosValidos(t).length) out.push({ ruta: [], nombre: 'km.docx', blob: await MecaKm.generar(t) });
     const cf = nombreCarpetaFotos(t);
     for (const { foto, nombre } of nombresFotos(t.fotos || [])) {
       const f = await store.fotoGet(foto.id);
@@ -147,6 +155,7 @@
     if (!t.rendimiento) av.push('Falta rendimiento');
     if (!t.cabezal_coment) av.push('Faltan comentarios del cabezal (el informe los pide)');
     const tipos = (t.fotos || []).map(f => f.tipo);
+    if (window.MecaKm && !MecaKm.tramosValidos(t).length) av.push('No se cargaron los km recorridos (sin eso no se arma km.docx para facturar)');
     if (!tipos.includes('cosechadora')) av.push('No hay foto "Cosechadora evaluada"');
     if (!tipos.includes('trilla')) av.push('No hay foto de cóncavos de trilla');
     if (!tipos.includes('calidad final')) av.push('No hay foto de calidad del material');
@@ -154,5 +163,5 @@
     return { err, av };
   }
 
-  window.Meca = { sinPrefijo, setClientes, store, limpio, maquina, nombreCarpetaTrabajo, nombreCarpetaCliente, nombreCarpetaFotos, nombrePlanilla, TIPOS_FOTO, nombresFotos, archivosTrabajo, prepararFoto, validar };
+  window.Meca = { subcarpetas, rutaCompleta, sinPrefijo, setClientes, store, limpio, maquina, nombreCarpetaTrabajo, nombreCarpetaCliente, nombreCarpetaFotos, nombrePlanilla, TIPOS_FOTO, nombresFotos, archivosTrabajo, prepararFoto, validar };
 })();
