@@ -74,9 +74,21 @@
   function nombreCarpetaFotos(t) {
     return limpio('Fotos - Ubicación' + (t.lugar ? ' ' + t.lugar : ''));
   }
+  // Excel y Word no abren archivos cuya ruta completa pase de 218 caracteres. En la PC más larga conocida
+  // la carpeta Cosechadoras está en "C:\Users\ARG\OneDrive - Mecatech SRL\Accesos directos\Archivos de
+  // Santiago Tourn - 4. Trabajos Realizados_nuevo\Cosechadoras\" (125 caracteres). Se puede cambiar con
+  // largoPrefijoLocal en config.js.
+  const LIMITE_RUTA = 218;
+  const largoPrefijo = () => (window.MECATECH_CONFIG && MECATECH_CONFIG.largoPrefijoLocal) || 125;
+  function cabe(t, carpetas, nombre) {
+    const rel = [nombreCarpetaCliente(t), ...subcarpetas(t), nombreCarpetaTrabajo(t), ...carpetas, nombre].join('\\');
+    return largoPrefijo() + rel.length <= LIMITE_RUTA;
+  }
   function nombrePlanilla(t) {
     const cli = t.razon_social || t.productor || sinPrefijo(nombreCarpetaCliente(t));
-    return limpio(`${t.codigo} Planilla cosechadora - ${cli}`) + '.xlsx';
+    const opciones = [`${t.codigo} Planilla cosechadora - ${cli}`, `${t.codigo} Planilla cosechadora`, `${t.codigo} Planilla`, 'Planilla'];
+    for (const o of opciones) { const n = limpio(o) + '.xlsx'; if (cabe(t, [], n)) return n; }
+    return 'Planilla.xlsx';
   }
 
   // Tipos de foto -> nombre de archivo que entiende el generador (epígrafe automático)
@@ -138,6 +150,29 @@
     return file;
   }
 
+  // ---- Bandejas + aro (colza, camelina, trébol blanco) ----
+  const nnum = v => { const x = String(v == null ? '' : v).trim().replace(',', '.'); return /^-?\d+(\.\d+)?$/.test(x) ? parseFloat(x) : null; };
+  const AREA_ARO = Math.PI * 0.28 * 0.28;   // aro de 56 cm = 0,2463 m²
+  const anchoCabezalM = t => { const p = nnum(t.cabezal_pies); return p ? p * 0.3048 : null; };
+  function faltaBandejas(t, m) {
+    const f = [];
+    if (!nnum(t.bandeja_ancho) || !nnum(t.bandeja_largo)) f.push('medidas de la bandeja');
+    if (!nnum(t.bandeja_n)) f.push('cantidad de bandejas');
+    if (!anchoCabezalM(t)) f.push('ancho del cabezal');
+    if (nnum(m.g_bandejas) === null) f.push('peso en bandejas');
+    if (nnum(m.g_aro) === null) f.push('peso en el aro');
+    return f.length ? 'Falta: ' + f.join(', ') : '';
+  }
+  // total (kg/ha) = g ÷ (n × ancho × largo) × 10 ;  cola = g/aro ÷ 0,2463 × 3 ÷ 0,9 ÷ ancho cabezal (m) × 10 ; cabezal = total − cola
+  function calcBandejas(t, m) {
+    if (faltaBandejas(t, m)) return null;
+    const total = nnum(m.g_bandejas) / (nnum(t.bandeja_n) * nnum(t.bandeja_ancho) * nnum(t.bandeja_largo)) * 10;
+    const aros = nnum(t.aros_n) || 1;
+    const cola = (nnum(m.g_aro) / aros) / AREA_ARO * 3 / 0.9 / anchoCabezalM(t) * 10;
+    const cabezal = Math.max(0, total - cola);
+    return { total, cola, cabezal, aviso: cola > total ? 'La cola calculada supera el total de las bandejas: revisar pesos.' : '' };
+  }
+
   function validar(t) {
     const err = [], av = [];
     if (!/^[A-Z]\d{2}-\d{2,3}$/.test(t.codigo || '')) err.push('ID del trabajo (formato C26-123)');
@@ -149,6 +184,10 @@
     if (!t.fecha) err.push('Fecha');
     const meds = (t.mediciones || []).filter(m => m.cabezal !== '' && m.cabezal != null || m.cola !== '' && m.cola != null);
     if (!meds.length) err.push('Al menos una medición con pérdidas de cabezal o cola');
+    if (['Colza', 'Camelina', 'Trébol blanco'].includes(t.cultivo) && t.metodo === 'bandejas') {
+      const sinCalc = (t.mediciones || []).filter(m => !m.excluir && (m.g_bandejas || m.g_aro) && !calcBandejas(t, m));
+      if (sinCalc.length) err.push('Bandejas: ' + faltaBandejas(t, sinCalc[0]));
+    }
     if (t.cultivo === 'Maíz' && !t.tipo_maiz) av.push('Maíz: falta indicar temprano / tardío');
     if (!t.tipo) av.push('Falta sistema de trilla (Axial / Convencional / Híbrido)');
     if (!t.humedad) av.push('Falta humedad del grano');
@@ -163,5 +202,5 @@
     return { err, av };
   }
 
-  window.Meca = { subcarpetas, rutaCompleta, sinPrefijo, setClientes, store, limpio, maquina, nombreCarpetaTrabajo, nombreCarpetaCliente, nombreCarpetaFotos, nombrePlanilla, TIPOS_FOTO, nombresFotos, archivosTrabajo, prepararFoto, validar };
+  window.Meca = { calcBandejas, faltaBandejas, anchoCabezalM, subcarpetas, rutaCompleta, sinPrefijo, setClientes, store, limpio, maquina, nombreCarpetaTrabajo, nombreCarpetaCliente, nombreCarpetaFotos, nombrePlanilla, cabe, TIPOS_FOTO, nombresFotos, archivosTrabajo, prepararFoto, validar };
 })();

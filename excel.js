@@ -100,6 +100,19 @@
       }
       if (m.obs && m.obs.trim()) ws.getCell('O' + r).value = m.obs.trim();
     });
+    if (t.metodo === 'bandejas' && ['Colza', 'Camelina', 'Trébol blanco'].includes(t.cultivo)) {
+      [['T', 'Método'], ['U', 'Peso bandejas (g)'], ['V', 'Peso aro central (g)']].forEach(([c, h]) => {
+        const cell = ws.getCell(c + '1'); cell.value = h; cell.font = { bold: true, color: { argb: 'FFFFFFFF' } }; cell.fill = hdrFill;
+      });
+      (t.mediciones || []).forEach((m, i) => {
+        ws.getCell('T' + (i + 2)).value = 'Bandejas y aro';
+        if (val(m.g_bandejas) !== null) ws.getCell('U' + (i + 2)).value = val(m.g_bandejas);
+        if (val(m.g_aro) !== null) ws.getCell('V' + (i + 2)).value = val(m.g_aro);
+      });
+      const f = (t.mediciones || []).length + 3;
+      ws.getCell('T' + f).value = `Bandejas: ${t.bandeja_n} de ${t.bandeja_ancho} × ${t.bandeja_largo} m. Aros: ${t.aros_n || 1} (56 cm). Ancho cabezal: ${t.cabezal_pies} pies. Cabezal y cola calculados (cola = g/aro ÷ 0,2463 × 3 ÷ 0,9 ÷ ancho cabezal × 10; cabezal = total bandejas − cola).`;
+      ws.getColumn('U').width = 18; ws.getColumn('V').width = 20;
+    }
     ws.getColumn('A').width = 16; ws.getColumn('B').width = 28;
     'FGHIJKLMN'.split('').forEach(c => (ws.getColumn(c).width = 12));
     ws.getColumn('O').width = 40; ws.getColumn('P').width = 34; ws.getColumn('Q').width = 15; ws.getColumn('R').width = 18;

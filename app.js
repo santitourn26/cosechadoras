@@ -7,7 +7,9 @@
   const hoy = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
   const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
 
-  const CULTIVOS = ['Soja', 'Maíz', 'Girasol', 'Trigo', 'Cebada', 'Sorgo', 'Colza', 'Arveja', 'Maní', 'Avena', 'Camelina'];
+  const CULTIVOS = ['Soja', 'Maíz', 'Girasol', 'Trigo', 'Cebada', 'Sorgo', 'Colza', 'Arveja', 'Maní', 'Avena', 'Camelina', 'Trébol blanco'];
+  const CHICOS = ['Colza', 'Camelina', 'Trébol blanco'];   // cultivos de grano chico: permiten bandejas + aro
+  const conBandejas = () => CHICOS.includes(actual.cultivo) && actual.metodo === 'bandejas';
   const MARCAS = ['John Deere', 'Case', 'New Holland', 'Claas', 'Massey Ferguson', 'Challenger', 'Fendt', 'Deutz', 'Vassalli', 'Don Roque', 'Metalfor', 'Bernardin', 'Gleaner', 'AGCO', 'Ideal'];
   const REG = [['vel', 'Vel. avance (km/h)'], ['rotor', 'RPM rotor'], ['concavo', 'Cóncavo (apertura)'], ['viento', 'RPM viento'], ['zar_sup', 'Zaranda sup'], ['zar_inf', 'Zaranda inf']];
   const PERD = [['cabezal', 'Pérd. cabezal (kg/ha)'], ['cola', 'Pérd. cola (kg/ha)'], ['precosecha', 'Precosecha (kg/ha)']];
@@ -128,6 +130,24 @@
       `<div><span>Pérdida total ${pre !== null ? '(+ precosecha)' : '(precosecha despreciable)'}</span><b>${fmt(cos + (pre || 0))} kg/ha</b></div>`;
   }
 
+  function anchoTxt() { const m = Meca.anchoCabezalM(actual); return m ? `= ${fmt(m)} m` : ''; }
+  // Recalcula cabezal y cola de todas las mediciones con bandejas
+  function recalcBandejas() {
+    if (!conBandejas()) return;
+    actual.mediciones.forEach(m => {
+      const r = Meca.calcBandejas(actual, m);
+      m.cabezal = r ? String(Math.round(r.cabezal * 10) / 10) : '';
+      m.cola = r ? String(Math.round(r.cola * 10) / 10) : '';
+    });
+  }
+  function calcHtml(m) {
+    const r = Meca.calcBandejas(actual, m);
+    if (!r) return `<span class="muted">${Meca.faltaBandejas(actual, m) || ''}</span>`;
+    return `<div><span>Pérdida total (bandejas)</span><b>${fmt(r.total)} kg/ha</b></div>
+      <div><span>Cola (aro, ajustada)</span><b>${fmt(r.cola)} kg/ha</b></div>
+      <div><span>Cabezal (total − cola)</span><b>${fmt(r.cabezal)} kg/ha</b></div>${r.aviso ? `<div class="warn" style="font-size:13px">${esc(r.aviso)}</div>` : ''}`;
+  }
+
   const ESTADOS = ['borrador', 'listo', 'enviado'];
   function reparar(t) {
     if (!ESTADOS.includes(t.estado)) {
@@ -232,6 +252,7 @@
       </div>
       <div class="card"><h2>Cabezal</h2>
         <div class="grid2">${campo('cabezal', 'Marca y modelo', { ph: 'Ej.: Ombú 10 a 70' })}${campo('cabezal_tipo', 'Tipo de cabezal', { tipo: 'select', opciones: ['Sinfín', 'Draper', 'Maicero multihileras', 'Stripper'] })}</div>
+        <div class="grid2">${campo('cabezal_pies', 'Ancho del cabezal (pies)', { num: 1, ph: 'Ej.: 35' })}<div class="muted" style="align-self:end;margin-bottom:12px" id="anchoM">${anchoTxt()}</div></div>
         ${campo('cabezal_coment', 'Comentarios del cabezal', { tipo: 'area', ph: 'Ej.: Buen estado general' })}
       </div>
       <div class="card"><h2>Configuración de la máquina</h2>
@@ -239,6 +260,15 @@
       </div>`;
     if (tab === 'mediciones') {
       const gir = actual.cultivo === 'Girasol';
+      if (CHICOS.includes(actual.cultivo)) {
+        const bj = conBandejas();
+        h += `<div class="card"><h2>Método de medición</h2>
+          <label class="f"><span>Cómo se midieron las pérdidas</span><select data-k="metodo"><option value="aros" ${actual.metodo !== 'bandejas' ? 'selected' : ''}>Aros (como siempre)</option><option value="bandejas" ${actual.metodo === 'bandejas' ? 'selected' : ''}>Bandejas y aros</option></select></label>
+          ${bj ? `<div class="grid3">${campo('bandeja_ancho', 'Ancho bandeja (m)', { num: 1, ph: '0,5' })}${campo('bandeja_largo', 'Largo bandeja (m)', { num: 1, ph: '1' })}${campo('bandeja_n', 'Cant. bandejas', { num: 1, ph: '4' })}</div>
+          <div class="grid3">${campo('aros_n', 'Cant. aros', { num: 1, ph: '1' })}${campo('cabezal_pies', 'Ancho cabezal (pies)', { num: 1, ph: '35' })}<div class="muted" style="align-self:end;margin-bottom:12px" id="anchoM2">${anchoTxt()}</div></div>
+          <p class="muted" style="margin:0">Bandejas = pérdida total de la cosechadora. Aro central (56 cm) = pérdida por cola, ajustada: g/aro ÷ 0,2463 m² × 3 m ÷ 0,9 ÷ ancho del cabezal × 10. Cabezal = total − cola.</p>` : ''}
+        </div>`;
+      }
       h += `<p class="muted">Cada medición arranca con las regulaciones y los cóncavos de la anterior: cambiá sólo lo que ajustaste. Marcá <b>Final</b> en la medición con la regulación final (si no marcás ninguna, se toma la última).</p>`;
       actual.mediciones.forEach((m, i) => {
         h += `<div class="card med ${m.excluir ? 'excl' : ''}" data-i="${i}">
@@ -251,7 +281,10 @@
           <div class="grid3">${REG.map(([k, n]) => `<label class="f"><span>${n}</span><input data-m="${k}" value="${esc(m[k])}" inputmode="decimal"></label>`).join('')}</div>
           <label class="f"><span>Configuración de cóncavos</span><input data-m="conf_concavos" value="${esc(m.conf_concavos)}" placeholder="Ej.: 1 trilla soja + 2 barrotes redondos"></label>
           <div class="sub">Pérdidas</div>
-          <div class="grid3">${PERD.map(([k, n]) => `<label class="f"><span>${n}</span><input data-m="${k}" value="${esc(m[k])}" inputmode="decimal"></label>`).join('')}
+          ${conBandejas() ? `<div class="grid2"><label class="f"><span>Peso en todas las bandejas (g)</span><input data-m="g_bandejas" value="${esc(m.g_bandejas)}" inputmode="decimal"></label>
+            <label class="f"><span>Peso en el aro central (g)</span><input data-m="g_aro" value="${esc(m.g_aro)}" inputmode="decimal"></label></div>
+            <div class="calc" data-calc="${i}">${calcHtml(m)}</div>` : ''}
+          <div class="grid3">${PERD.filter(([k]) => !conBandejas() || k === 'precosecha').map(([k, n]) => `<label class="f"><span>${n}</span><input data-m="${k}" value="${esc(m[k])}" inputmode="decimal"></label>`).join('')}
           ${gir ? `<label class="f"><span>Cuerpos ext. (%)</span><input data-m="ce" value="${esc(m.ce)}" inputmode="decimal"></label>` : ''}</div>
           <div class="totales" data-tot="${i}">${totalesHtml(m)}</div>
           <label class="f"><span>Observaciones de esta medición</span><input data-m="obs" value="${esc(m.obs)}" placeholder="Ej.: se cerró la apertura, hum 14"></label>
@@ -265,7 +298,8 @@
         <div class="row"><label class="btn">📷 Sacar foto<input type="file" accept="image/*" capture="environment" id="inCam" hidden></label>
         <label class="btn sec">🖼️ Galería<input type="file" accept="image/*" multiple id="inGal" hidden></label></div></div>
         <div class="fotos" id="fotos">${actual.fotos.map((f, i) => `
-          <div class="foto" data-i="${i}"><img data-foto="${f.id}" alt="">
+          <div class="foto" data-i="${i}"><div class="fwrap"><img data-foto="${f.id}" alt="Foto ${i + 1}" title="Tocá para ver grande"><span class="lupa">🔍</span></div>
+          <div class="fnom">${esc(Meca.nombresFotos(actual.fotos)[i].nombre)}</div>
           <div class="pie"><select data-f="tipo">${Meca.TIPOS_FOTO.map(([k, n]) => `<option value="${k}" ${k === f.tipo ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
           ${f.tipo === 'otra' ? `<input data-f="desc" value="${esc(f.desc || '')}" placeholder="Ej.: púas deschaladoras gastadas">` : ''}
           <button class="btn peligro chico full" data-borrarf="${i}">Borrar</button></div></div>`).join('')}</div>`;
@@ -364,7 +398,13 @@
         actual[el.dataset.k] = v;
         if (el.dataset.k === 'tecnico') Meca.store.kvSet('ultimo_tecnico', v);
         guardarPronto();
-        if (el.dataset.k === 'cultivo') vistaTrabajo();
+        if (el.dataset.k === 'cultivo' || el.dataset.k === 'metodo') { recalcBandejas(); vistaTrabajo(); }
+        if (['bandeja_ancho', 'bandeja_largo', 'bandeja_n', 'aros_n', 'cabezal_pies'].includes(el.dataset.k)) {
+          recalcBandejas();
+          ['#anchoM', '#anchoM2'].forEach(q => { const a = $(q); if (a) a.textContent = anchoTxt(); });
+          V.querySelectorAll('[data-calc]').forEach(c => (c.innerHTML = calcHtml(actual.mediciones[+c.dataset.calc])));
+          V.querySelectorAll('[data-tot]').forEach(c => (c.innerHTML = totalesHtml(actual.mediciones[+c.dataset.tot])));
+        }
       });
     });
     // km
@@ -395,7 +435,8 @@
       card.querySelectorAll('[data-m]').forEach(el => el.addEventListener(el.type === 'checkbox' ? 'change' : 'input', () => {
         actual.mediciones[i][el.dataset.m] = el.type === 'checkbox' ? el.checked : el.value;
         if (el.type === 'checkbox') card.classList.toggle('excl', el.checked);
-        if (['cabezal', 'cola', 'precosecha'].includes(el.dataset.m)) card.querySelector('[data-tot]').innerHTML = totalesHtml(actual.mediciones[i]);
+        if (['g_bandejas', 'g_aro'].includes(el.dataset.m)) { recalcBandejas(); const c = card.querySelector('[data-calc]'); if (c) c.innerHTML = calcHtml(actual.mediciones[i]); }
+        if (['cabezal', 'cola', 'precosecha', 'g_bandejas', 'g_aro'].includes(el.dataset.m)) card.querySelector('[data-tot]').innerHTML = totalesHtml(actual.mediciones[i]);
         guardarPronto();
       }));
     });
@@ -424,11 +465,13 @@
         actual.fotos.push({ id, tipo: 'no', desc: '' });
       }
       await guardarYa(); vistaTrabajo(); toast('Foto guardada');
+      if (files.length === 1) verFoto(actual.fotos.length - 1);
     };
     ['#inCam', '#inGal'].forEach(s => { const el = $(s); if (el) el.onchange = () => { cargar([...el.files]); el.value = ''; }; });
     V.querySelectorAll('img[data-foto]').forEach(async img => {
       const f = await Meca.store.fotoGet(img.dataset.foto);
-      if (f) { img.src = URL.createObjectURL(f.blob); img.onload = () => URL.revokeObjectURL(img.src); }
+      if (f) { img.src = URL.createObjectURL(f.blob); }
+      img.parentNode.onclick = () => verFoto(+img.closest('.foto').dataset.i);
     });
     V.querySelectorAll('.foto').forEach(card => {
       const i = +card.dataset.i;
@@ -456,6 +499,26 @@
       if (!confirm(actual.estado === 'enviado' ? '¿Borrar del teléfono? (En OneDrive queda)' : '¿Borrar este trabajo y sus fotos del teléfono? No se puede deshacer.')) return;
       await borrarTrabajo(actual); actual = null; vistaLista();
     });
+  }
+
+  // Vista grande de la foto, para chequear que sea la correcta (con anterior / siguiente)
+  async function verFoto(i) {
+    const fotos = actual.fotos;
+    if (!fotos[i]) return;
+    const nom = Meca.nombresFotos(fotos)[i].nombre;
+    const tipo = (Meca.TIPOS_FOTO.find(x => x[0] === fotos[i].tipo) || [, ''])[1];
+    const f = await Meca.store.fotoGet(fotos[i].id);
+    let ov = $('#visor');
+    if (!ov) { ov = document.createElement('div'); ov.id = 'visor'; document.body.appendChild(ov); }
+    const url = f ? URL.createObjectURL(f.blob) : '';
+    ov.innerHTML = `<div class="vtop"><div><b>Foto ${i + 1} de ${fotos.length}</b><div class="muted2">${esc(tipo)} · ${esc(nom)}</div></div><button class="vbtn" id="vCerrar" aria-label="Cerrar">✕</button></div>
+      <img src="${url}" alt="">
+      <div class="vbot"><button class="vbtn" id="vAnt" ${i ? '' : 'disabled'}>‹ Anterior</button><button class="vbtn" id="vSig" ${i < fotos.length - 1 ? '' : 'disabled'}>Siguiente ›</button></div>`;
+    ov.classList.add('on');
+    const cerrar = () => { ov.classList.remove('on'); ov.innerHTML = ''; if (url) URL.revokeObjectURL(url); };
+    $('#vCerrar').onclick = cerrar;
+    $('#vAnt').onclick = () => { if (url) URL.revokeObjectURL(url); verFoto(i - 1); };
+    $('#vSig').onclick = () => { if (url) URL.revokeObjectURL(url); verFoto(i + 1); };
   }
 
   async function descargarZip() {
