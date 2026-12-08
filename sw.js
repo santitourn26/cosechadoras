@@ -1,5 +1,5 @@
 // Service worker: guarda la app en el teléfono para que abra sin señal.
-const VERSION = 'cos-v12';
+const VERSION = 'cos-v13';
 const ARCHIVOS = ['./', 'index.html', 'styles.css', 'config.js', 'excel.js', 'km.js', 'plantillas/km.docx', 'core.js', 'graph.js', 'app.js',
   'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'icons/logo-blanco.png', 'icons/ondas.jpg',
   'fonts/lato-latin-400-normal.woff2', 'fonts/lato-latin-700-normal.woff2', 'fonts/lato-latin-900-normal.woff2',

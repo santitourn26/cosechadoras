@@ -163,14 +163,31 @@
     if (nnum(m.g_aro) === null) f.push('peso en el aro');
     return f.length ? 'Falta: ' + f.join(', ') : '';
   }
-  // total (kg/ha) = g ÷ (n × ancho × largo) × 10 ;  cola = g/aro ÷ 0,2463 × 3 ÷ 0,9 ÷ ancho cabezal (m) × 10 ; cabezal = total − cola
+  // Resultados parciales: cada parte se calcula apenas tiene sus datos.
+  //   total (kg/ha) = g bandejas ÷ (n × ancho × largo) × 10
+  //   cola  (kg/ha) = g/aro ÷ 0,2463 × 3 ÷ 0,9 ÷ ancho cabezal (m) × 10
+  //   cabezal = total − cola (sólo con los dos)
+  function parcialBandejas(t, m) {
+    const r = { total: null, cola: null, cabezal: null, faltaTotal: '', faltaCola: '', aviso: '' };
+    const gb = nnum(m.g_bandejas), ga = nnum(m.g_aro);
+    if (gb !== null) {
+      if (!nnum(t.bandeja_ancho) || !nnum(t.bandeja_largo) || !nnum(t.bandeja_n)) r.faltaTotal = 'faltan las medidas o la cantidad de bandejas';
+      else r.total = gb / (nnum(t.bandeja_n) * nnum(t.bandeja_ancho) * nnum(t.bandeja_largo)) * 10;
+    }
+    if (ga !== null) {
+      if (!anchoCabezalM(t)) r.faltaCola = 'falta el ancho del cabezal';
+      else r.cola = (ga / (nnum(t.aros_n) || 1)) / AREA_ARO * 3 / 0.9 / anchoCabezalM(t) * 10;
+    }
+    if (r.total !== null && r.cola !== null) {
+      r.cabezal = Math.max(0, r.total - r.cola);
+      if (r.cola > r.total) r.aviso = 'La cola calculada supera el total de las bandejas: revisar pesos.';
+    }
+    return r;
+  }
   function calcBandejas(t, m) {
     if (faltaBandejas(t, m)) return null;
-    const total = nnum(m.g_bandejas) / (nnum(t.bandeja_n) * nnum(t.bandeja_ancho) * nnum(t.bandeja_largo)) * 10;
-    const aros = nnum(t.aros_n) || 1;
-    const cola = (nnum(m.g_aro) / aros) / AREA_ARO * 3 / 0.9 / anchoCabezalM(t) * 10;
-    const cabezal = Math.max(0, total - cola);
-    return { total, cola, cabezal, aviso: cola > total ? 'La cola calculada supera el total de las bandejas: revisar pesos.' : '' };
+    const r = parcialBandejas(t, m);
+    return { total: r.total, cola: r.cola, cabezal: r.cabezal, aviso: r.aviso };
   }
 
   function validar(t) {
@@ -202,5 +219,5 @@
     return { err, av };
   }
 
-  window.Meca = { calcBandejas, faltaBandejas, anchoCabezalM, subcarpetas, rutaCompleta, sinPrefijo, setClientes, store, limpio, maquina, nombreCarpetaTrabajo, nombreCarpetaCliente, nombreCarpetaFotos, nombrePlanilla, cabe, TIPOS_FOTO, nombresFotos, archivosTrabajo, prepararFoto, validar };
+  window.Meca = { calcBandejas, parcialBandejas, faltaBandejas, anchoCabezalM, subcarpetas, rutaCompleta, sinPrefijo, setClientes, store, limpio, maquina, nombreCarpetaTrabajo, nombreCarpetaCliente, nombreCarpetaFotos, nombrePlanilla, cabe, TIPOS_FOTO, nombresFotos, archivosTrabajo, prepararFoto, validar };
 })();

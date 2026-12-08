@@ -134,18 +134,20 @@
   // Recalcula cabezal y cola de todas las mediciones con bandejas
   function recalcBandejas() {
     if (!conBandejas()) return;
+    const r1 = x => x === null ? '' : String(Math.round(x * 10) / 10);
     actual.mediciones.forEach(m => {
-      const r = Meca.calcBandejas(actual, m);
-      m.cabezal = r ? String(Math.round(r.cabezal * 10) / 10) : '';
-      m.cola = r ? String(Math.round(r.cola * 10) / 10) : '';
+      const r = Meca.parcialBandejas(actual, m);
+      m.cola = r1(r.cola);
+      m.cabezal = r1(r.cabezal);
     });
   }
   function calcHtml(m) {
-    const r = Meca.calcBandejas(actual, m);
-    if (!r) return `<span class="muted">${Meca.faltaBandejas(actual, m) || ''}</span>`;
-    return `<div><span>Pérdida total (bandejas)</span><b>${fmt(r.total)} kg/ha</b></div>
-      <div><span>Cola (aro, ajustada)</span><b>${fmt(r.cola)} kg/ha</b></div>
-      <div><span>Cabezal (total − cola)</span><b>${fmt(r.cabezal)} kg/ha</b></div>${r.aviso ? `<div class="warn" style="font-size:13px">${esc(r.aviso)}</div>` : ''}`;
+    const r = Meca.parcialBandejas(actual, m);
+    const fila = (n, v, falta, pide) => `<div><span>${n}</span>${v !== null ? `<b>${fmt(v)} kg/ha</b>` : `<span class="muted">${falta || pide}</span>`}</div>`;
+    return fila('Pérdida total (bandejas)', r.total, r.faltaTotal, 'cargá el peso de las bandejas') +
+      fila('Cola (aro, ajustada)', r.cola, r.faltaCola, 'cargá el peso del aro') +
+      fila('Cabezal (total − cola)', r.cabezal, '', 'con los dos pesos') +
+      (r.aviso ? `<div class="warn" style="font-size:13px">${esc(r.aviso)}</div>` : '');
   }
 
   const ESTADOS = ['borrador', 'listo', 'enviado'];
