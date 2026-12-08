@@ -20,6 +20,7 @@
   let arbol = {};   // { 'Cosechadora Vireyes Agropecuaria': ['Nougues (Pehuajofe)', 'Nougues (Pehuajofe)/2026', …] }
   let cuenta = null;
   let subiendo = false;
+  let sesionVencida = false;
 
   // ---------- estado de red / sesión ----------
   function pintarRed() {
@@ -52,7 +53,9 @@
         ${!cfg ? `<p class="warn"><b>Falta configurar la conexión con OneDrive</b> (config.js). Mientras tanto podés cargar trabajos y exportarlos en ZIP.</p>` :
           cuenta ? `<div class="row"><div><div class="muted">Sesión</div><b>${esc(cuenta.name || '')}</b><div class="muted">${esc(cuenta.username)}</div></div>
               <button class="btn sec chico" id="btnSync" style="flex:none" ${pend ? '' : 'disabled'}>Enviar pendientes (${pend})</button></div>
-              <div id="prog" class="progreso"></div>`
+              <div id="prog" class="progreso"></div>
+              ${sesionVencida ? `<p class="err" style="margin:8px 0">La sesión de Microsoft venció. Iniciala de nuevo para enviar.</p>` : ''}
+              <button class="btn ${sesionVencida ? '' : 'sec chico'} full" id="btnLogin" style="margin-top:8px" ${navigator.onLine ? '' : 'disabled'}>${sesionVencida ? 'Iniciar sesión con Microsoft' : 'Renovar sesión'}</button>`
           : `<p>Iniciá sesión con tu cuenta <b>@mecatech</b> una vez (con señal). Después podés trabajar sin conexión.</p>
              <button class="btn full" id="btnLogin" ${navigator.onLine ? '' : 'disabled'}>Iniciar sesión con Microsoft</button>`}
       </div>
@@ -335,7 +338,8 @@
         <li>${esc(Meca.nombreCarpetaFotos(actual))} / ${fotos.length} fotos${fotos.length ? ': ' + fotos.map(x => esc(x.nombre)).join(', ') : ''}</li></ul></div></div>`;
     if (err.length) h += `<div class="card"><h2 class="err">Falta completar</h2><ul class="lista err">${err.map(e => `<li>${esc(e)}</li>`).join('')}</ul></div>`;
     if (av.length) h += `<div class="card"><h2 class="warn">Revisar (no impide enviar)</h2><ul class="lista warn">${av.map(e => `<li>${esc(e)}</li>`).join('')}</ul></div>`;
-    if (actual.error) h += `<div class="card"><b class="err">Último intento de envío falló:</b> <span class="muted">${esc(actual.error)}</span></div>`;
+    if (actual.error) h += `<div class="card"><b class="err">Último intento de envío falló:</b> <span class="muted">${esc(actual.error)}</span>
+      ${MecaGraph.configurado() ? `<button class="btn full" id="btnLogin2" style="margin-top:8px" ${navigator.onLine ? '' : 'disabled'}>Iniciar sesión con Microsoft</button>` : ''}</div>`;
     h += cardKm();
     h += `<div class="card">`;
     if (actual.estado === 'enviado') {
@@ -497,6 +501,7 @@
     });
     on('#btnEnviarYa', () => enviarUno(actual.uid));
     on('#btnZip', descargarZip);
+    on('#btnLogin2', async () => { await guardarYa(); MecaGraph.login(); });
     on('#btnBorrarT', async () => {
       if (!confirm(actual.estado === 'enviado' ? '¿Borrar del teléfono? (En OneDrive queda)' : '¿Borrar este trabajo y sus fotos del teléfono? No se puede deshacer.')) return;
       await borrarTrabajo(actual); actual = null; vistaLista();
@@ -562,7 +567,7 @@
       t.error = e.message; await Meca.store.put(t);
       if (actual && actual.uid === id) actual.error = e.message;
       toast(e instanceof MecaGraph.NecesitaLogin ? e.message : 'No se pudo enviar: ' + e.message, 5000);
-      if (e instanceof MecaGraph.NecesitaLogin) { cuenta = null; pintarRed(); }
+      if (e instanceof MecaGraph.NecesitaLogin) { sesionVencida = true; pintarRed(); }
       return false;
     } finally {
       subiendo = false;
@@ -589,7 +594,7 @@
       }
     } catch (e) {
       console.warn(e);
-      if (e instanceof MecaGraph.NecesitaLogin) { cuenta = null; pintarRed(); }
+      if (e instanceof MecaGraph.NecesitaLogin) { sesionVencida = true; pintarRed(); if (!actual) vistaLista(); }
       else toast('No se pudo leer la carpeta Cosechadoras: ' + e.message, 6000);
     }
   }

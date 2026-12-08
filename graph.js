@@ -41,9 +41,11 @@
     try {
       return (await pca.acquireTokenSilent({ scopes: SCOPES, account: a })).accessToken;
     } catch (e) {
-      if (e instanceof msal.InteractionRequiredAuthError || /interaction_required|login_required|consent_required|no_tokens/i.test(e.errorCode || e.message))
-        throw new NecesitaLogin('La sesión venció: volvé a iniciar sesión');
-      throw e;
+      // Sin señal no es un problema de sesión; cualquier otro fallo al renovar en silencio
+      // (en iPhone suele ser un timeout del iframe) se resuelve iniciando sesión de nuevo.
+      if (!navigator.onLine || /network|fetch/i.test(e.errorCode || '')) throw e;
+      console.warn('token', e);
+      throw new NecesitaLogin('La sesión de Microsoft venció: tocá "Iniciar sesión" para renovarla');
     }
   }
   async function api(method, url, body, headers = {}) {
