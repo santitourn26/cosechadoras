@@ -63,7 +63,7 @@
       ${ts.map(t => {
         const est = t.error && t.estado === 'listo' ? ['error', 'Error al enviar'] : t.estado === 'enviado' ? ['enviado', 'Enviado'] : t.estado === 'listo' ? ['listo', 'Pendiente de envío'] : ['borrador', 'Borrador'];
         return `<div class="card trabajo" data-uid="${t.uid}">
-          <div class="info"><div class="t1">${esc(t.codigo || 'Sin ID')} · ${esc(Meca.maquina(t) || 'Sin máquina')}</div>
+          <div class="info"><div class="t1">${esc(etiquetaId(t))} · ${esc(Meca.maquina(t) || 'Sin máquina')}</div>
           <div class="muted">${esc(Meca.sinPrefijo(Meca.nombreCarpetaCliente(t)) || 'Sin cliente')}${t.subcarpeta && t.subcarpeta.trim() ? ' › ' + esc(t.subcarpeta.trim().replace(/\//g, ' › ')) : ''} · ${esc(t.cultivo || '')} · ${(t.mediciones || []).length} med. · ${(t.fotos || []).length} fotos</div></div>
           <span class="estado ${est[0]}">${est[1]}</span>
           ${t.estado !== 'listo' ? `<button class="btn peligro chico" data-borrart="${t.uid}" aria-label="Borrar" title="Borrar">🗑</button>` : ''}</div>`;
@@ -77,7 +77,7 @@
     V.querySelectorAll('[data-borrart]').forEach(b => (b.onclick = async ev => {
       ev.stopPropagation();
       const t = ts.find(x => x.uid === b.dataset.borrart);
-      const txt = (t.codigo && t.codigo.length > 4 ? t.codigo : 'este trabajo') + (Meca.maquina(t) ? ' · ' + Meca.maquina(t) : '');
+      const txt = (Meca.idListo(t) && t.codigo ? t.codigo : 'este trabajo') + (Meca.maquina(t) ? ' · ' + Meca.maquina(t) : '');
       if (!confirm(t.estado === 'enviado' ? `¿Borrar ${txt} del teléfono? En OneDrive queda.` : `¿Borrar el borrador ${txt} y sus fotos? No se puede deshacer.`)) return;
       await borrarTrabajo(t);
       vistaLista();
@@ -111,7 +111,7 @@
     const ult = (await Meca.store.kvGet('ultimo_tecnico')) || (cuenta && cuenta.name) || '';
     const t = {
       uid: uid(), creado: new Date().toISOString(), estado: 'borrador',
-      codigo: 'C' + String(new Date().getFullYear()).slice(2) + '-', fecha: hoy(), tecnico: ult,
+      codigo: '', idAuto: true, fecha: hoy(), tecnico: ult,
       mediciones: [nuevaMed()], fotos: [],
     };
     await Meca.store.put(t);
@@ -154,7 +154,14 @@
   }
 
   const ESTADOS = ['borrador', 'listo', 'enviado'];
+  const etiquetaId = t => (t.idAuto === false || t.idReservado) ? (t.codigo && t.codigo.length > 4 ? t.codigo : 'Sin ID') : 'ID al enviar';
   function reparar(t) {
+    // v15: el ID se asigna al enviar. Trabajos ya enviados conservan el suyo; los no enviados pasan a automático.
+    if (t.idAuto === undefined) {
+      if (t.estado === 'enviado' || t.enviadoEn) { t.idAuto = false; t.idReservado = true; }
+      else { t.idAuto = true; if (t.codigo && t.codigo.length > 4) t.codigoPrevio = t.codigo; t.codigo = ''; }
+      Meca.store.put(t);
+    }
     if (!ESTADOS.includes(t.estado)) {
       if (t.estado && !t.estado_cultivo) t.estado_cultivo = t.estado;
       t.estado = t.enviadoEn ? 'enviado' : 'borrador';
@@ -183,6 +190,28 @@
     else if (o.tipo === 'area') inp = `<textarea data-k="${k}" placeholder="${esc(o.ph || '')}">${esc(v)}</textarea>`;
     else inp = `<input data-k="${k}" value="${esc(v)}" type="${o.tipo || 'text'}" ${o.num ? 'inputmode="decimal"' : ''} ${o.list ? `list="${o.list}"` : ''} placeholder="${esc(o.ph || '')}" ${o.upper ? 'autocapitalize="characters"' : ''} autocomplete="off">`;
     return `<label class="f${req}"><span>${esc(etq)}</span>${inp}${o.ayuda ? `<span class="muted" style="margin-top:3px">${o.ayuda}</span>` : ''}</label>`;
+  }
+
+  // ---------- ID del trabajo: se asigna al enviar ----------
+  let proxEst = { t: 0, v: '' };
+  function campoId() {
+    if (actual.idReservado) return `<label class="f"><span>ID del trabajo</span><div class="idfijo"><b>${esc(actual.codigo)}</b> <span class="muted">asignado</span></div></label>`;
+    if (actual.idAuto !== false) return `<label class="f"><span>ID del trabajo</span><div class="idfijo"><b>Se asigna al enviar</b>
+        <span class="muted" id="proxId">${proxEst.v ? 'próximo libre hoy: <b style="white-space:nowrap">' + esc(proxEst.v) + '</b>' : ''}</span>
+        <a href="#" id="lnkIdManual" class="muted" style="font-size:12px">Ya tengo un ID asignado</a></div></label>`;
+    return `<label class="f req"><span>ID del trabajo (asignado por la oficina)</span><input data-k="codigo" value="${esc(actual.codigo || '')}" placeholder="C26-123" autocapitalize="characters" autocomplete="off">
+      <a href="#" id="lnkIdAuto" class="muted" style="font-size:12px;margin-top:3px">Asignar automáticamente al enviar</a></label>`;
+  }
+  async function estimarProximo() {
+    if (!actual || actual.idAuto === false || actual.idReservado || !navigator.onLine || !cuenta) return;
+    if (Date.now() - proxEst.t < 120e3 && proxEst.v) return;
+    proxEst.t = Date.now();
+    try {
+      const vistos = (await Meca.store.kvGet('ids_vistos')) || {};
+      const pre = Meca.cod(actual).split('-')[0];
+      proxEst.v = await MecaGraph.proximoId(actual, vistos[pre]);
+      const el = $('#proxId'); if (el) el.innerHTML = (el.closest('.idfijo') ? 'próximo libre hoy: ' : ' Próximo libre hoy: ') + '<b style="white-space:nowrap">' + esc(proxEst.v) + '</b>' + (el.closest('.idfijo') ? '' : '.');
+    } catch (e) { console.warn('próximo ID', e); proxEst.t = 0; }
   }
 
   let buscandoSub = '';
@@ -221,7 +250,7 @@
   }
 
   function vistaTrabajo() {
-    $('#subtitulo').textContent = actual.codigo && actual.codigo.length > 4 ? actual.codigo : 'Nuevo trabajo';
+    $('#subtitulo').textContent = Meca.idListo(actual) && actual.codigo && actual.codigo.length > 4 ? actual.codigo : 'Nuevo trabajo';
     const bloqueado = actual.estado === 'enviado';
     const { err } = Meca.validar(actual);
     const faltaEn = {
@@ -234,7 +263,7 @@
     h += `<fieldset ${bloqueado && tab !== 'enviar' ? 'disabled' : ''} style="border:0;padding:0;margin:0">`;
     if (tab === 'trabajo') h += `
       <div class="card"><h2>Trabajo</h2>
-        <div class="grid2">${campo('codigo', 'ID del trabajo', { req: 1, ph: 'C26-123', upper: 1 })}${campo('fecha', 'Fecha', { req: 1, tipo: 'date' })}</div>
+        <div class="grid2">${campoId()}${campo('fecha', 'Fecha', { req: 1, tipo: 'date' })}</div>
         ${campo('cliente_carpeta', 'Cliente', { req: 1, list: 'dlClientes', ph: 'Elegí o escribí uno nuevo', ayuda: clientes.length ? `Elegí de la lista (${clientes.length} clientes). Si es nuevo, escribí "Apellido - Razón social" y se crea la carpeta.` : 'Iniciá sesión con señal para traer la lista de clientes.' })}
         <datalist id="dlClientes">${clientes.map(c => `<option value="${esc(Meca.sinPrefijo(c))}">`).join('')}</datalist>
         <div id="subWrap">${campoSubcarpeta()}</div>
@@ -331,6 +360,7 @@
     const nuevoCli = cli && clientes.length && !clientes.some(c => c.toLowerCase() === cli.toLowerCase());
     const fotos = Meca.nombresFotos(actual.fotos);
     let h = `<div class="card"><h2>Se va a crear en OneDrive</h2>
+      ${Meca.idListo(actual) ? '' : `<p class="muted" style="margin-top:0">El ID (<b>C${String((actual.fecha || '').slice(0, 4) || new Date().getFullYear()).slice(2)}-xxx</b>) se asigna al enviar: la app busca el último número usado y toma el siguiente libre.<span id="proxId">${proxEst.v ? ' Próximo libre hoy: ' + esc(proxEst.v) + '.' : ''}</span></p>`}
       <div class="muted">Cosechadoras /</div><div><b>${esc(cli || '¿cliente?')}</b> ${nuevoCli ? '<span class="warn">(cliente nuevo: se crea la carpeta)</span>' : ''}</div>
       ${Meca.subcarpetas(actual).map((sc, k) => `<div style="padding-left:${(k + 1) * 14}px">/ <b>${esc(sc)}</b></div>`).join('')}
       <div style="padding-left:${(Meca.subcarpetas(actual).length + 1) * 14}px">/ <b>${esc(trab)}</b>
@@ -491,6 +521,10 @@
       const [f] = actual.fotos.splice(+b.dataset.borrarf, 1);
       await Meca.store.fotoDel(f.id); await guardarYa(); vistaTrabajo();
     }));
+    // ID
+    const lm = $('#lnkIdManual'); if (lm) lm.onclick = async e => { e.preventDefault(); actual.idAuto = false; actual.codigo = actual.codigoPrevio || ''; await guardarYa(); vistaTrabajo(); };
+    const la = $('#lnkIdAuto'); if (la) la.onclick = async e => { e.preventDefault(); actual.idAuto = true; actual.codigo = ''; await guardarYa(); vistaTrabajo(); };
+    if ($('#proxId')) estimarProximo();
     // enviar
     const on = (id, fn) => { const el = $(id); if (el) el.onclick = fn; };
     on('#btnListo', async () => { actual.estado = 'listo'; actual.error = null; await guardarYa(); vistaTrabajo(); sincronizar(true); });
@@ -533,7 +567,7 @@
     toast('Armando ZIP…');
     const zip = new JSZip();
     const base = [Meca.nombreCarpetaCliente(actual), ...Meca.subcarpetas(actual), Meca.nombreCarpetaTrabajo(actual)].join('/') + '/';
-    for (const a of await Meca.archivosTrabajo(actual)) zip.file(base + [...a.ruta, a.nombre].join('/'), a.blob);
+    for (const a of await Meca.archivosTrabajo(Object.assign({}, actual, { codigo: Meca.cod(actual) }))) zip.file(base + [...a.ruta, a.nombre].join('/'), a.blob);
     const blob = await zip.generateAsync({ type: 'blob' });
     const nombre = Meca.nombreCarpetaTrabajo(actual) + '.zip';
     const file = new File([blob], nombre, { type: 'application/zip' });
@@ -552,6 +586,13 @@
     try {
       await guardarYa();
       const t = await Meca.store.get(id);
+      if (!t.idReservado) {
+        const vistos = (await Meca.store.kvGet('ids_vistos')) || {};
+        t.codigo = await MecaGraph.asignarId(t, vistos[Meca.cod(t).split('-')[0]], prog);
+        t.idReservado = true; await Meca.store.put(t);
+        if (actual && actual.uid === id) { actual.codigo = t.codigo; actual.idReservado = true; }
+        proxEst = { t: 0, v: '' };
+      }
       const archivos = await Meca.archivosTrabajo(t);
       const ruta = await MecaGraph.subirTrabajo(t, archivos, prog);
       t.estado = 'enviado'; t.enviadoEn = new Date().toISOString(); t.rutaOneDrive = ruta; t.error = null;
@@ -589,6 +630,7 @@
       if (Date.now() - ult > 6 * 3600e3 || !Object.keys(arbol).length) {
         MecaGraph.arbolClientes().then(async a => {
           arbol = Object.assign({}, arbol, a); await Meca.store.kvSet('arbol', a); await Meca.store.kvSet('arbol_fecha', Date.now());
+          const iv = (await Meca.store.kvGet('ids_vistos')) || {}; Object.entries(MecaGraph.idsVistos).forEach(([k, v]) => (iv[k] = Math.max(iv[k] || 0, v))); await Meca.store.kvSet('ids_vistos', iv);
           if (actual && tab === 'trabajo' && document.activeElement?.tagName !== 'INPUT') vistaTrabajo();
         }).catch(e => console.warn('arbol', e));
       }

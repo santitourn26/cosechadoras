@@ -47,8 +47,10 @@
   }
   const maquina = t => [t.marca, t.modelo].filter(Boolean).join(' ').trim();
 
+  // Mientras el ID no está asignado (se asigna al enviar) se muestra C26-xxx
+  const cod = t => (t.codigo && /^[A-Z]\d{2}-\d{2,3}$/.test(t.codigo)) ? t.codigo : 'C' + String((t.fecha || '').slice(0, 4) || new Date().getFullYear()).slice(2) + '-xxx';
   function nombreCarpetaTrabajo(t) {
-    return limpio(`${t.codigo} ${maquina(t)}` + (t.cultivo ? ` - ${t.cultivo}` : ''));
+    return limpio(`${cod(t)} ${maquina(t)}` + (t.cultivo ? ` - ${t.cultivo}` : ''));
   }
   // Nombre visible del cliente: sin el "Cosechadora" de adelante
   const sinPrefijo = c => String(c || '').replace(/^\s*cosechadoras?\b[\s\-–]*/i, '').trim();
@@ -86,7 +88,7 @@
   }
   function nombrePlanilla(t) {
     const cli = t.razon_social || t.productor || sinPrefijo(nombreCarpetaCliente(t));
-    const opciones = [`${t.codigo} Planilla cosechadora - ${cli}`, `${t.codigo} Planilla cosechadora`, `${t.codigo} Planilla`, 'Planilla'];
+    const opciones = [`${cod(t)} Planilla cosechadora - ${cli}`, `${cod(t)} Planilla cosechadora`, `${cod(t)} Planilla`, 'Planilla'];
     for (const o of opciones) { const n = limpio(o) + '.xlsx'; if (cabe(t, [], n)) return n; }
     return 'Planilla.xlsx';
   }
@@ -192,7 +194,7 @@
 
   function validar(t) {
     const err = [], av = [];
-    if (!/^[A-Z]\d{2}-\d{2,3}$/.test(t.codigo || '')) err.push('ID del trabajo (formato C26-123)');
+    if (t.idAuto === false && !/^[A-Z]\d{2}-\d{2,3}$/.test(t.codigo || '')) err.push('ID del trabajo (formato C26-123) o elegir "Asignar al enviar"');
     if (!t.cliente_carpeta) err.push('Cliente (carpeta)');
     if (!t.marca) err.push('Marca');
     if (!t.modelo) err.push('Modelo');
@@ -219,5 +221,5 @@
     return { err, av };
   }
 
-  window.Meca = { calcBandejas, parcialBandejas, faltaBandejas, anchoCabezalM, subcarpetas, rutaCompleta, sinPrefijo, setClientes, store, limpio, maquina, nombreCarpetaTrabajo, nombreCarpetaCliente, nombreCarpetaFotos, nombrePlanilla, cabe, TIPOS_FOTO, nombresFotos, archivosTrabajo, prepararFoto, validar };
+  window.Meca = { cod, idListo: t => t.idAuto === false || !!t.idReservado, calcBandejas, parcialBandejas, faltaBandejas, anchoCabezalM, subcarpetas, rutaCompleta, sinPrefijo, setClientes, store, limpio, maquina, nombreCarpetaTrabajo, nombreCarpetaCliente, nombreCarpetaFotos, nombrePlanilla, cabe, TIPOS_FOTO, nombresFotos, archivosTrabajo, prepararFoto, validar };
 })();
