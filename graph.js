@@ -281,8 +281,8 @@
       return false;
     }
   }
-  // v17: carpetas C26 que quedaron vacías (creadas en la oficina y nunca usadas). Se reutilizan:
-  // primero las del mismo cliente; las de otro cliente sólo si tienen más de 3 días.
+  // v17: carpetas C26 de los últimos 30 números que quedaron vacías (creadas en la oficina y nunca usadas).
+  // Las de otro cliente sólo si tienen más de 3 días.
   // "Vacía" = sin reserva de la app, sin fotos ni informe, y sólo con las plantillas en blanco
   // (km.docx, Datos informe, planilla) sin tocar desde que se creó la carpeta.
   const PLANTILLA = /^(km\.docx|datos informe[^/]*\.xlsx|[^/]*planilla[^/]*\.xlsx|leeme\.txt)$/i;
@@ -327,7 +327,8 @@
       clearTimeout(to);
       // Un número que aparece en más de una carpeta no se toca
       const cuenta = {}; vistos.forEach(x => { const m = re.exec(x.name); if (m) cuenta[m[1]] = (cuenta[m[1]] || 0) + 1; });
-      const cand = vistos.filter(x => { const m = re.exec(x.name); return x.folder && m && !conReserva.has(m[1]) && cuenta[m[1]] === 1 && !(x.size > 2.5e6); });
+      const tope = vistos.reduce((mx, x) => { const m = re.exec(x.name); return m ? Math.max(mx, +m[1]) : mx; }, 0);
+      const cand = vistos.filter(x => { const m = re.exec(x.name); return x.folder && m && +m[1] >= tope - 30 && !conReserva.has(m[1]) && cuenta[m[1]] === 1 && !(x.size > 2.5e6); });
       const out = [];
       for (const x of cand) {
         progreso('Revisando carpeta ' + x.name + '…');
@@ -355,7 +356,11 @@
     }
     const pre = prefijoDe(t);
     const u = await ultimoId(pre, extra);
-    const usados = new Set([...u.reservas, ...u.busqueda].map(n => (new RegExp('^' + pre + '-(\\d{1,3})\\b').exec(n) || [])[1]).filter(Boolean).map(Number));
+    // Números ocupados. Contempla nombres con dos números ("C26-018.019", "C26-067 068")
+    const usados = new Set();
+    const reN = new RegExp('^' + pre + '-(\\d{1,3})((?:[. ]\\d{2,3}\\b)*)');
+    [...u.reservas, ...u.busqueda].forEach(nm => { const m = reN.exec(nm); if (!m) return; const a = +m[1]; usados.add(a);
+      (m[2].match(/\d+/g) || []).map(Number).forEach(b => { if (b > a && b <= a + 9) usados.add(b); }); });
     const vacias = await carpetasVacias(t, pre, u.reservas, progreso);
     const tomarVacia = async v => {
       const id = pre + '-' + v.n;
@@ -364,7 +369,6 @@
       t.carpetaReusar = { id: v.id, basura: v.basura.map(b => b.id), antes: v.ruta + '/' + v.nombre };
       return id;
     };
-    for (const v of vacias.filter(v => v.mismo)) { const id = await tomarVacia(v); if (id) return id; }
     for (const l of await listarLibres(pre, u.busqueda)) {
       const id = pre + '-' + l.n;
       progreso('Tomando el número libre ' + id + '…');
@@ -373,7 +377,14 @@
       catch (e) { if (e.status === 404) continue; console.warn('número libre', e); break; }
       if (await reservar(id, t, 'replace')) return id;
     }
-    for (const v of vacias.filter(v => !v.mismo)) { const id = await tomarVacia(v); if (id) return id; }
+    // v17: se revisan los últimos 30 números. El primero que esté sin usar (o con la carpeta vacía) se asigna.
+    for (let k = Math.max(1, u.max - 30); k <= u.max; k++) {
+      const v = vacias.find(x => +x.n === k);
+      if (v) { const id = await tomarVacia(v); if (id) return id; continue; }
+      if (usados.has(k)) continue;
+      progreso('Tomando el número sin usar ' + pre + '-' + pad(k) + '…');
+      if (await reservar(pre + '-' + pad(k), t)) return pre + '-' + pad(k);
+    }
     let n = u.max + 1;
     for (let i = 0; i < 30; i++, n++) {
       if (usados.has(n)) continue;
