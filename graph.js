@@ -183,6 +183,16 @@
     progreso('Carpeta del cliente…');
     let idCli = await carpeta(r.id, cli);
     for (const sub of Meca.subcarpetas(t)) { progreso('Carpeta ' + sub + '…'); idCli = await carpeta(idCli, sub); }
+    if (t.carpetaReusar && !t.carpetaReusada) {
+      // v17: la carpeta vacía que dio el número se mueve/renombra al lugar del trabajo y se limpian sus plantillas en blanco
+      const cr = t.carpetaReusar;
+      try {
+        progreso('Acomodando la carpeta ' + t.codigo + '…');
+        await api('PATCH', `/drives/${r.driveId}/items/${cr.id}?@microsoft.graph.conflictBehavior=fail`, { name: trab, parentReference: { id: idCli } });
+        for (const b of cr.basura || []) { try { await api('DELETE', `/drives/${r.driveId}/items/${b}`); } catch (_) {} }
+      } catch (e) { console.warn('carpeta reutilizada', e); }
+      t.carpetaReusada = true;
+    }
     const idTrab = await carpeta(idCli, trab);
     const ids = { '': idTrab };
     let i = 0;
@@ -236,13 +246,29 @@
     const [res, bus] = await Promise.all([nombresEn(await carpetaIds()), buscarIds(pre)]);
     return { max: Math.max(maxDe(res, pre), maxDe(bus, pre), idsVistos[pre] || 0, extra || 0), reservas: res, busqueda: bus };
   }
-  async function proximoId(t, extra) { const pre = prefijoDe(t); return pre + '-' + pad((await ultimoId(pre, extra)).max + 1); }
-  async function reservar(nombre, t) {
+  // v16: números libres para reutilizar. La oficina deja un archivo C26-308.txt en Cosechadoras/_Números libres;
+  // la app los usa primero (de menor a mayor) y borra el archivo al tomarlo. Si la carpeta no existe, no hay libres.
+  const CARPETA_LIBRES = '_Números libres';
+  async function listarLibres(pre, busqueda) {
+    try {
+      const r = await carpetaRaiz();
+      const j = await api('GET', `/drives/${r.driveId}/items/${r.id}:/${enc(CARPETA_LIBRES)}:/children?$select=name,id&$top=999`);
+      const re = new RegExp('^' + pre + '-(\\d{3})\\.txt$', 'i');
+      // Por seguridad: si ya hay una carpeta o archivo de trabajo con ese número ("C26-308 …"), no se reutiliza
+      const enUso = n => busqueda.some(b => b.startsWith(`${pre}-${n} `));
+      return j.value.map(x => ({ id: x.id, n: (re.exec(x.name) || [])[1] })).filter(x => x.n && !enUso(x.n)).sort((a, b) => a.n - b.n);
+    } catch (e) { if (e.status !== 404) console.warn('números libres', e); return []; }
+  }
+  async function proximoId(t, extra) {
+    const pre = prefijoDe(t), u = await ultimoId(pre, extra), lib = await listarLibres(pre, u.busqueda);
+    return pre + '-' + (lib.length ? lib[0].n : pad(u.max + 1));
+  }
+  async function reservar(nombre, t, conflicto = 'fail') {
     const r = await carpetaRaiz(), pid = await carpetaIds();
     const datos = { uid: t.uid, tecnico: t.tecnico || '', cuenta: (cuenta() || {}).username || '', cliente: t.cliente_carpeta || '', maquina: [t.marca, t.modelo].filter(Boolean).join(' '), fecha: t.fecha || '', asignado: new Date().toISOString() };
     const blob = new Blob([JSON.stringify(datos, null, 1)], { type: 'text/plain' });
     try {
-      await api('PUT', `/drives/${r.driveId}/items/${pid}:/${enc(nombre + '.txt')}:/content?@microsoft.graph.conflictBehavior=fail`, blob, { 'Content-Type': 'text/plain' });
+      await api('PUT', `/drives/${r.driveId}/items/${pid}:/${enc(nombre + '.txt')}:/content?@microsoft.graph.conflictBehavior=${conflicto}`, blob, { 'Content-Type': 'text/plain' });
       return true;
     } catch (e) {
       if (e.status !== 409) throw e;
@@ -255,6 +281,70 @@
       return false;
     }
   }
+  // v17: carpetas C26 que quedaron vacías (creadas en la oficina y nunca usadas). Se reutilizan:
+  // primero las del mismo cliente; las de otro cliente sólo si tienen más de 3 días.
+  // "Vacía" = sin reserva de la app, sin fotos ni informe, y sólo con las plantillas en blanco
+  // (km.docx, Datos informe, planilla) sin tocar desde que se creó la carpeta.
+  const PLANTILLA = /^(km\.docx|datos informe[^/]*\.xlsx|[^/]*planilla[^/]*\.xlsx|leeme\.txt)$/i;
+  let rutaRaiz;
+  async function rutaDeRaiz() {
+    if (rutaRaiz) return rutaRaiz;
+    const r = await carpetaRaiz();
+    const it = await api('GET', `/drives/${r.driveId}/items/${r.id}?$select=name,parentReference`);
+    return (rutaRaiz = decodeURIComponent(it.parentReference.path || '') + '/' + it.name);
+  }
+  async function hijos(id) {
+    const r = await carpetaRaiz(); let url = `/drives/${r.driveId}/items/${id}/children?$select=id,name,size,file,folder,createdDateTime,lastModifiedDateTime&$top=200`; const out = [];
+    while (url) { const j = await api('GET', url); out.push(...j.value); url = j['@odata.nextLink']; }
+    return out;
+  }
+  // Devuelve los archivos de plantilla a limpiar si la carpeta está vacía; null si tiene algo
+  async function contenidoVacio(it) {
+    const t0 = Date.parse(it.createdDateTime) || 0, sinTocar = x => (Date.parse(x.lastModifiedDateTime) || 0) - t0 < 30 * 60 * 1000;
+    const basura = [];
+    for (const h of await hijos(it.id)) {
+      if (h.folder) {
+        if (!/^fotos?\b/i.test(h.name)) return null;
+        if (h.folder.childCount) { for (const n of await hijos(h.id)) { if (n.folder || !/^leeme\.txt$/i.test(n.name)) return null; } }
+        basura.push(h);
+      } else if (PLANTILLA.test(h.name) && sinTocar(h)) basura.push(h);
+      else return null;
+    }
+    return basura;
+  }
+  async function carpetasVacias(t, pre, reservas, progreso) {
+    try {
+      const r = await carpetaRaiz(), raizP = await rutaDeRaiz(), cli = Meca.nombreCarpetaCliente(t);
+      const conReserva = new Set(reservas.map(n => (new RegExp('^' + pre + '-(\\d{3})\\.txt$', 'i').exec(n) || [])[1]).filter(Boolean));
+      const re = new RegExp('^' + pre + '-(\\d{3})(?![.\\d])(?!\\s+\\d)', 'i');
+      const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 12000), tk = await token();
+      let url = `${G}/drives/${r.driveId}/items/${r.id}/search(q='${pre}')?$select=id,name,folder,size,createdDateTime&$top=500`, vistos = [], vueltas = 0;
+      while (url && vueltas++ < 6) {
+        const resp = await fetch(url, { headers: { Authorization: 'Bearer ' + tk }, signal: ctl.signal });
+        if (!resp.ok) break;
+        const j = await resp.json(); vistos.push(...j.value); url = j['@odata.nextLink'];
+      }
+      clearTimeout(to);
+      // Un número que aparece en más de una carpeta no se toca
+      const cuenta = {}; vistos.forEach(x => { const m = re.exec(x.name); if (m) cuenta[m[1]] = (cuenta[m[1]] || 0) + 1; });
+      const cand = vistos.filter(x => { const m = re.exec(x.name); return x.folder && m && !conReserva.has(m[1]) && cuenta[m[1]] === 1 && !(x.size > 2.5e6); });
+      const out = [];
+      for (const x of cand) {
+        progreso('Revisando carpeta ' + x.name + '…');
+        const it = await api('GET', `/drives/${r.driveId}/items/${x.id}?$select=id,name,createdDateTime,parentReference`);
+        const ruta = decodeURIComponent(it.parentReference.path || '');
+        if (!ruta.startsWith(raizP + '/')) continue;
+        const rel = ruta.slice(raizP.length + 1).split('/');
+        if (rel[0].startsWith('_')) continue;
+        const mismo = rel[0] === cli, dias = (Date.now() - Date.parse(it.createdDateTime)) / 864e5;
+        if (!mismo && !(dias > 3)) continue;
+        const basura = await contenidoVacio(it);
+        if (basura) out.push({ n: re.exec(it.name)[1], id: it.id, nombre: it.name, mismo, basura, ruta: rel.join('/') });
+      }
+      return out.sort((a, b) => (b.mismo - a.mismo) || (a.n - b.n));
+    } catch (e) { console.warn('carpetas vacías', e); return []; }
+  }
+
   // Asigna el ID al enviar. Automático: el siguiente libre. Manual (t.idAuto === false): verifica que nadie lo use.
   async function asignarId(t, extra, progreso = () => {}) {
     progreso('Buscando el último ID usado…');
@@ -266,6 +356,24 @@
     const pre = prefijoDe(t);
     const u = await ultimoId(pre, extra);
     const usados = new Set([...u.reservas, ...u.busqueda].map(n => (new RegExp('^' + pre + '-(\\d{1,3})\\b').exec(n) || [])[1]).filter(Boolean).map(Number));
+    const vacias = await carpetasVacias(t, pre, u.reservas, progreso);
+    const tomarVacia = async v => {
+      const id = pre + '-' + v.n;
+      progreso('Usando la carpeta vacía ' + id + '…');
+      if (!(await reservar(id, t))) return null;
+      t.carpetaReusar = { id: v.id, basura: v.basura.map(b => b.id), antes: v.ruta + '/' + v.nombre };
+      return id;
+    };
+    for (const v of vacias.filter(v => v.mismo)) { const id = await tomarVacia(v); if (id) return id; }
+    for (const l of await listarLibres(pre, u.busqueda)) {
+      const id = pre + '-' + l.n;
+      progreso('Tomando el número libre ' + id + '…');
+      // El que logra borrar el archivo se queda con el número; si otro técnico lo borró antes (404), se prueba el siguiente
+      try { await api('DELETE', `/drives/${(await carpetaRaiz()).driveId}/items/${l.id}`); }
+      catch (e) { if (e.status === 404) continue; console.warn('número libre', e); break; }
+      if (await reservar(id, t, 'replace')) return id;
+    }
+    for (const v of vacias.filter(v => !v.mismo)) { const id = await tomarVacia(v); if (id) return id; }
     let n = u.max + 1;
     for (let i = 0; i < 30; i++, n++) {
       if (usados.has(n)) continue;
